@@ -48,8 +48,6 @@ async function init() {
       </div>`;
   }
 
-  }
-
   // Branch status is evaluated inside applyStoreStatus() after initBranchContext()
 }
 
