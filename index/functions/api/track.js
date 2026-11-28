@@ -3,7 +3,8 @@ const TRACKING_TOKEN_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 
 // Privacy: never expose phone, address, lat, lng, or user_id
 const TRACK_SELECT =
-  "order_number,order_type,status,subtotal,delivery_fee,discount,total,created_at," +
+  "order_number,order_type,status,subtotal,delivery_fee,discount,total,created_at,branch_id," +
+  "branches(name,city,address,phone)," +
   "order_items(name,quantity,unit_price),order_status_history(status,changed_at)";
 
 // Every response is uncached: order status changes at any moment

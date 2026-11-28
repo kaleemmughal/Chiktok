@@ -8,6 +8,7 @@
    ============================================================ */
 
 const CART_KEY = "dera-karahi-cart";
+const BRANCH_KEY = "dera-karahi-branch";
 const ORDER_KEY = "dera-karahi-order";
 
 const CONFIG = {

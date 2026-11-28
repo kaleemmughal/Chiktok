@@ -12,6 +12,7 @@ let deliveryFee = 0;
 let total = 0;
 let isSubmitting = false;
 let isStoreClosed = false;
+let hasUnavailableItems = false;
 
 const form = document.getElementById("checkoutForm");
 
@@ -19,25 +20,40 @@ async function init() {
   document.getElementById("year").textContent = new Date().getFullYear();
   updateCartBadge();
 
-  const storeStatusPromise = loadStoreStatus();
+  await initBranchContext();
+  applyStoreStatus();
+
+  if (window.BranchStore && typeof BranchStore.onBranchChange === "function") {
+    BranchStore.onBranchChange(async (branch) => {
+      applyStoreStatus();
+      renderBranchInfo();
+      if (getCartCount() === 0) return;
+      try {
+        menu = await getEffectiveMenu(branch ? branch.id : null);
+        computeTotals();
+        renderSummary();
+      } catch (err) {
+        console.error("Failed to refresh checkout for branch:", err);
+      }
+    });
+  }
 
   if (getCartCount() === 0) {
-    document.getElementById("checkoutRoot").innerHTML = `
-      <div class="empty-state">
-        <span class="emoji">🛒</span>
-        <h1>Your cart is empty</h1>
-        <p>Add some delicious karahi before checking out.</p>
-        <a href="index.html" class="btn btn-primary">Browse Menu</a>
-      </div>`;
-    await storeStatusPromise;
+    renderEmptyCheckout();
     return;
   }
 
   try {
-    menu = await loadMenu();
+    const activeBranch =
+      window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+        ? BranchStore.getActiveBranch()
+        : null;
+    menu = await getEffectiveMenu(activeBranch ? activeBranch.id : null);
     computeTotals();
+    renderBranchInfo();
     renderSummary();
     bindOrderType();
+    bindSummaryEvents();
     bindForm();
     prefillFromProfile();
   } catch (err) {
@@ -45,8 +61,18 @@ async function init() {
     document.getElementById("checkoutRoot").innerHTML = `
       <div class="load-error">Could not load the menu. <a href="index.html">Go back to menu</a>.</div>`;
   }
+}
 
-  await storeStatusPromise;
+function renderEmptyCheckout() {
+  const infoEl = document.getElementById("checkoutBranchInfo");
+  if (infoEl) infoEl.hidden = true;
+  document.getElementById("checkoutRoot").innerHTML = `
+    <div class="empty-state">
+      <span class="emoji">🛒</span>
+      <h1>Your cart is empty</h1>
+      <p>Add some delicious karahi before checking out.</p>
+      <a href="index.html" class="btn btn-primary">Browse Menu</a>
+    </div>`;
 }
 
 /* ---------- Optional signed-in prefill (guests unaffected) ---------- */
@@ -76,39 +102,93 @@ async function prefillFromProfile() {
 }
 
 /* ---------- Store open/closed status ---------- */
-async function loadStoreStatus() {
-  const client = window.supabaseClient;
-  if (!client) return;
+function applyStoreStatus() {
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  const globalAccepting =
+    window.BranchStore && typeof BranchStore.getGlobalAccepting === "function"
+      ? BranchStore.getGlobalAccepting()
+      : true;
 
-  try {
-    // Anonymous customers need SELECT permission on public.settings.
-    const { data, error } = await client
-      .from("settings")
-      .select("value")
-      .eq("key", "accepting_orders")
-      .maybeSingle();
-
-    if (error) throw error;
-    applyStoreStatus(data ? data.value : null);
-  } catch (err) {
-    console.warn("Could not read accepting_orders setting:", err);
-    // Fail open — the create-order API still enforces the setting server-side.
-  }
-}
-
-function applyStoreStatus(value) {
-  isStoreClosed = String(value) === "false";
+  isStoreClosed =
+    !globalAccepting || (activeBranch !== null && activeBranch.accepting_orders === false);
 
   const banner = document.getElementById("storeClosedBanner");
   if (banner) banner.hidden = !isStoreClosed;
 
-  if (!isStoreClosed) return;
+  updatePlaceOrderButton();
+}
 
+function updatePlaceOrderButton() {
   const btn = document.getElementById("placeOrder");
-  if (btn) {
-    btn.disabled = true;
+  if (!btn || isSubmitting) return;
+
+  const disabled = isStoreClosed || hasUnavailableItems;
+  btn.disabled = disabled;
+  if (disabled) {
     btn.setAttribute("aria-disabled", "true");
-    btn.title = "We are currently closed for orders.";
+    btn.title = isStoreClosed
+      ? "We are currently closed for orders."
+      : "Remove unavailable items from your cart before ordering.";
+  } else {
+    btn.removeAttribute("aria-disabled");
+    btn.removeAttribute("title");
+  }
+}
+
+function renderBranchInfo() {
+  const infoEl = document.getElementById("checkoutBranchInfo");
+  if (!infoEl) return;
+
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+
+  infoEl.textContent = "";
+  if (!activeBranch) {
+    infoEl.hidden = true;
+    return;
+  }
+
+  const name = String(activeBranch.name || "").trim();
+  const city = String(activeBranch.city || "").trim();
+  const label = city ? `${name}, ${city}` : name;
+  if (!label) {
+    infoEl.hidden = true;
+    return;
+  }
+
+  infoEl.hidden = false;
+  const heading = document.createElement("strong");
+  heading.textContent = "Ordering from: " + label;
+  infoEl.appendChild(heading);
+
+  if (orderType === "pickup") {
+    const address = String(activeBranch.address || "").trim();
+    const phone = String(activeBranch.phone || "").trim();
+    if (address || phone) {
+      const details = document.createElement("div");
+      details.className = "checkout-branch-pickup";
+      if (address) {
+        const addrSpan = document.createElement("span");
+        addrSpan.textContent = "Pickup address: " + address;
+        details.appendChild(addrSpan);
+      }
+      if (phone) {
+        const telDigits = phone.replace(/[^\d+]/g, "");
+        if (telDigits) {
+          const phoneLink = document.createElement("a");
+          phoneLink.className = "track-contact-link";
+          phoneLink.href = "tel:" + telDigits;
+          phoneLink.textContent = phone;
+          details.appendChild(phoneLink);
+        }
+      }
+      infoEl.appendChild(details);
+    }
   }
 }
 
@@ -119,16 +199,20 @@ function computeTotals() {
       const item = getItemById(menu, entry.id);
       if (!item) return null;
       const qty = Number(entry.quantity) || 0;
+      const price = item.effectivePrice != null ? item.effectivePrice : item.price;
+      const available = item.effectiveAvailable !== false;
       return {
         id: item.id,
         name: item.name,
-        price: item.price,
+        price,
+        available,
         quantity: qty,
-        lineTotal: item.price * qty,
+        lineTotal: price * qty,
       };
     })
     .filter(Boolean);
 
+  hasUnavailableItems = lines.some((l) => !l.available);
   subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
 
   if (orderType === "delivery") {
@@ -145,11 +229,24 @@ function computeTotals() {
 
 /* ---------- Render ---------- */
 function renderSummary() {
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  const branchName = activeBranch ? String(activeBranch.name || "").trim() : "this branch";
+
   document.getElementById("summaryList").innerHTML = lines
     .map(
       (l) => `
-      <li class="summary-item">
-        <span class="name">${l.name} <span class="qty">× ${l.quantity}</span></span>
+      <li class="summary-item${l.available ? "" : " summary-item--unavailable"}">
+        <div class="summary-item-main">
+          <span class="name">${escapeHTML(l.name)} <span class="qty">× ${l.quantity}</span></span>
+          ${
+            l.available
+              ? ""
+              : `<div class="summary-item-unavailable">Not available at ${escapeHTML(branchName)} <button type="button" class="summary-remove-btn" data-remove-item="${l.id}">Remove</button></div>`
+          }
+        </div>
         <span class="total">${formatPrice(l.lineTotal)}</span>
       </li>`
     )
@@ -160,6 +257,23 @@ function renderSummary() {
     deliveryFee === 0 ? "FREE" : formatPrice(deliveryFee);
   document.getElementById("summaryTotal").textContent = formatPrice(total);
   document.getElementById("placeOrderTotal").textContent = formatPrice(total);
+  updatePlaceOrderButton();
+}
+
+function bindSummaryEvents() {
+  const listEl = document.getElementById("summaryList");
+  if (!listEl) return;
+  listEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-remove-item]");
+    if (!btn) return;
+    setCartQuantity(btn.dataset.removeItem, 0);
+    if (getCartCount() === 0) {
+      renderEmptyCheckout();
+      return;
+    }
+    computeTotals();
+    renderSummary();
+  });
 }
 
 function bindOrderType() {
@@ -169,6 +283,7 @@ function bindOrderType() {
       document.getElementById("addressField").style.display =
         orderType === "delivery" ? "" : "none";
       computeTotals();
+      renderBranchInfo();
       renderSummary();
       clearFieldError("address");
     });
@@ -184,6 +299,13 @@ function bindForm() {
     if (isStoreClosed) {
       showFormError(
         "Sorry, we are currently closed and not accepting orders right now."
+      );
+      return;
+    }
+
+    if (hasUnavailableItems) {
+      showFormError(
+        "Please remove items that are unavailable at the selected branch before placing your order."
       );
       return;
     }
@@ -255,8 +377,13 @@ function clearFieldError(name) {
 
 /* ---------- Place order (POST /api/create-order) ---------- */
 async function placeOrder() {
-  if (isSubmitting || isStoreClosed) return;
+  if (isSubmitting || isStoreClosed || hasUnavailableItems) return;
   isSubmitting = true;
+
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
 
   const btn = document.getElementById("placeOrder");
   const originalLabel = btn.innerHTML;
@@ -273,6 +400,7 @@ async function placeOrder() {
         ? document.getElementById("address").value.trim()
         : "",
     notes: document.getElementById("notes").value.trim(),
+    branch_id: activeBranch ? activeBranch.id : undefined,
     // Cart contains ids + quantities only; the server re-prices everything.
     items: lines.map((l) => ({ id: Number(l.id), qty: Number(l.quantity) })),
   };
@@ -309,10 +437,19 @@ async function placeOrder() {
       return;
     }
 
-    // Success — clear the local cart/order snapshot before leaving the page.
+    // Success — clear the local cart and save order snapshot (including branch_name)
     clearCart();
     try {
-      localStorage.removeItem(ORDER_KEY);
+      localStorage.setItem(
+        ORDER_KEY,
+        JSON.stringify({
+          order_number: orderNumber,
+          tracking_token: trackingToken,
+          total: data?.total,
+          branch_id: data?.branch_id ?? (activeBranch ? activeBranch.id : null),
+          branch_name: data?.branch_name || (activeBranch ? activeBranch.name : ""),
+        })
+      );
     } catch (e) {
       /* storage unavailable — ignore */
     }
@@ -329,9 +466,9 @@ async function placeOrder() {
   } finally {
     if (!redirecting) {
       isSubmitting = false;
-      btn.disabled = isStoreClosed;
       btn.removeAttribute("aria-busy");
       btn.innerHTML = originalLabel;
+      updatePlaceOrderButton();
     }
   }
 }

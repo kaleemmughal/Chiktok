@@ -118,10 +118,19 @@
     let menuItems = [];
     let isMenuManagerLoaded = false;
     let isMenuManagerLoading = false;
+    let adminBranchMode = "single";
+    let menuManagerMode = "master";
+    let menuManagerBranchId = null;
+    let branchMenuOverrides = new Map();
 
     let storeSettings = {};
     let isStoreSettingsLoaded = false;
     let isStoreSettingsLoading = false;
+
+    let isBranchesTabLoaded = false;
+    let isBranchesTabLoading = false;
+    let adminDefaultBranchId = null;
+    let branchSecretsMap = new Map();
 
     // ---------- Web Audio API Synthesized Bells (No External MP3) ----------
     let audioCtx = null;
@@ -252,6 +261,15 @@
     let ordersRequestId = 0;
     let lastHighlightedOrderId = null;
     let realtimeChannel = null;
+
+    // ---------- Role & Branch state ----------
+    let currentUserRole = null;
+    let assignedBranchId = null;
+    let adminBranches = [];
+    let branchById = new Map();
+    let selectedBranchFilter = "all";
+    const branchFilterSelect = document.getElementById("admin-branch-filter");
+    const dashboardTitleEl = document.querySelector(".admin-dashboard-header .page-title");
 
     function makeElement(tag, className, text) {
       const node = document.createElement(tag);
@@ -494,6 +512,18 @@
       badges.appendChild(
         makeElement("span", "order-type-badge order-type-badge--" + typeModifier, typeLabel)
       );
+
+      if (adminBranches.length > 1 && safeOrder.branch_id != null) {
+        const b = branchById.get(String(safeOrder.branch_id));
+        if (b) {
+          const bName = String(b.name || "").trim();
+          const bCity = String(b.city || "").trim();
+          const bText = bCity ? bName + ", " + bCity : bName;
+          if (bText) {
+            badges.appendChild(makeElement("span", "order-branch-badge", bText));
+          }
+        }
+      }
 
       head.append(title, badges);
       card.appendChild(head);
@@ -803,9 +833,20 @@
       return completeOrder;
     }
 
+    function matchesSelectedBranch(row) {
+      if (!row) return false;
+      const effectiveSelected =
+        currentUserRole === "branch_manager"
+          ? String(assignedBranchId)
+          : selectedBranchFilter;
+      if (effectiveSelected === "all") return true;
+      return Number(row.branch_id) === Number(effectiveSelected);
+    }
+
     // Handles Realtime INSERT event on schema: 'public', table: 'orders'
     async function handleRealtimeInsert(payload) {
       if (!payload || !payload.new || !payload.new.id) return;
+      if (!matchesSelectedBranch(payload.new)) return;
       const orderId = payload.new.id;
 
       // Fetch the complete order with retries if items are missing
@@ -844,6 +885,7 @@
     // Handles Realtime UPDATE event on schema: 'public', table: 'orders'
     async function handleRealtimeUpdate(payload) {
       if (!payload || !payload.new || !payload.new.id) return;
+      if (!matchesSelectedBranch(payload.new)) return;
       const updatedId = payload.new.id;
 
       const existingIndex = orders.findIndex(function (o) {
@@ -949,11 +991,24 @@
       }
 
       try {
-        const { data, error } = await supabase
+        let query = supabase
           .from("orders")
           .select("*, order_items(*)")
           .order("created_at", { ascending: false })
           .limit(100);
+
+        const targetBranchId =
+          currentUserRole === "branch_manager"
+            ? assignedBranchId
+            : selectedBranchFilter !== "all"
+            ? Number(selectedBranchFilter)
+            : null;
+
+        if (targetBranchId) {
+          query = query.eq("branch_id", targetBranchId);
+        }
+
+        const { data, error } = await query;
 
         if (requestId !== ordersRequestId) return;
         if (error) throw error;
@@ -992,6 +1047,14 @@
       });
     }
 
+    if (branchFilterSelect) {
+      branchFilterSelect.addEventListener("change", function () {
+        selectedBranchFilter = branchFilterSelect.value || "all";
+        ordersHaveLoaded = false;
+        loadAdminOrders(true);
+      });
+    }
+
     // "Start Taking Orders (Enable Sound)" button interaction
     if (startOrdersBtn) {
       startOrdersBtn.addEventListener("click", function () {
@@ -1006,7 +1069,77 @@
     // Immediately hide admin content when there is no valid session
     hideAdminContent();
 
-    function showAdminContent(session) {
+    async function loadAdminBranches() {
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      try {
+        const { data, error } = await db
+          .from("branches")
+          .select("*")
+          .order("city", { ascending: true })
+          .order("sort_order", { ascending: true });
+
+        if (error) throw error;
+
+        adminBranches = Array.isArray(data) ? data : [];
+        branchById = new Map(adminBranches.map((b) => [String(b.id), b]));
+      } catch (err) {
+        console.error("Could not load branches:", err);
+        adminBranches = [];
+        branchById = new Map();
+      }
+
+      if (currentUserRole === "branch_manager") {
+        selectedBranchFilter = String(assignedBranchId);
+        if (branchFilterSelect) {
+          branchFilterSelect.hidden = true;
+          branchFilterSelect.value = "all";
+        }
+        const myBranch = branchById.get(String(assignedBranchId));
+        if (dashboardTitleEl) {
+          dashboardTitleEl.textContent = myBranch
+            ? "Kitchen: " + String(myBranch.name || "").trim()
+            : "Kitchen";
+        }
+      } else {
+        if (dashboardTitleEl) {
+          dashboardTitleEl.textContent = "Admin Dashboard";
+        }
+        if (branchFilterSelect) {
+          if (adminBranches.length > 1) {
+            branchFilterSelect.textContent = "";
+            const allOpt = document.createElement("option");
+            allOpt.value = "all";
+            allOpt.textContent = "All branches";
+            branchFilterSelect.appendChild(allOpt);
+
+            adminBranches.forEach((b) => {
+              const opt = document.createElement("option");
+              opt.value = String(b.id);
+              const name = String(b.name || "").trim();
+              const city = String(b.city || "").trim();
+              opt.textContent = city ? `${name} (${city})` : name;
+              branchFilterSelect.appendChild(opt);
+            });
+
+            if (
+              selectedBranchFilter !== "all" &&
+              !branchById.has(String(selectedBranchFilter))
+            ) {
+              selectedBranchFilter = "all";
+            }
+            branchFilterSelect.value = selectedBranchFilter;
+            branchFilterSelect.hidden = false;
+          } else {
+            selectedBranchFilter = "all";
+            branchFilterSelect.hidden = true;
+          }
+        }
+      }
+    }
+
+    async function showAdminContent(session) {
       const email = (session && session.user && session.user.email) || "";
 
       // Hide the login form and show the admin content
@@ -1020,6 +1153,11 @@
         adminDashboard.hidden = false;
         adminDashboard.removeAttribute("hidden");
         adminDashboard.style.display = "";
+      }
+
+      // Show the master switch card to admins only
+      if (storeMasterCard) {
+        storeMasterCard.hidden = currentUserRole !== "admin";
       }
 
       // Display "Logged in as [email]"
@@ -1038,7 +1176,10 @@
       // Clear any pending login errors
       clearLoginError();
 
-      // Load the kitchen queue and menu overview for a verified admin.
+      // Load branches first so branch filter, header title, and order badges are ready
+      await loadAdminBranches();
+
+      // Load the kitchen queue and menu overview for a verified admin/manager.
       // Menu Manager and Store Settings load lazily when their tabs are opened.
       loadAdminOrders();
       loadAdminOverview();
@@ -1050,8 +1191,9 @@
         : "dashboard";
       if (activeTabName === "menu") loadMenuManager();
       if (activeTabName === "settings") loadStoreSettings();
+      if (activeTabName === "branches") loadBranchesTab();
 
-      // Start the Realtime subscription only after the existing admin role check confirms the user is an admin
+      // Start the Realtime subscription only after the existing admin role check confirms the user is authorized
       subscribeToLiveOrders();
     }
 
@@ -1061,6 +1203,17 @@
       isOrdersLoading = false;
       orders = [];
       ordersHaveLoaded = false;
+      currentUserRole = null;
+      assignedBranchId = null;
+      adminBranches = [];
+      branchById = new Map();
+      selectedBranchFilter = "all";
+      if (branchFilterSelect) {
+        branchFilterSelect.hidden = true;
+      }
+      if (dashboardTitleEl) {
+        dashboardTitleEl.textContent = "Admin Dashboard";
+      }
       if (ordersContainer) {
         ordersContainer.setAttribute("aria-busy", "false");
       }
@@ -1075,6 +1228,13 @@
       // Force the manager tabs to refetch on the next sign-in
       isMenuManagerLoaded = false;
       isStoreSettingsLoaded = false;
+      isBranchesTabLoaded = false;
+      adminBranchMode = "single";
+      adminDefaultBranchId = null;
+      branchSecretsMap = new Map();
+      menuManagerMode = "master";
+      menuManagerBranchId = null;
+      branchMenuOverrides = new Map();
 
       // Hide admin content immediately when there is no valid session
       if (adminDashboard) {
@@ -1147,7 +1307,8 @@
     // User id whose admin role has already been confirmed during this page lifetime
     let verifiedAdminUserId = null;
 
-    // Called whenever a session is active: the dashboard is only revealed for role === "admin"
+    // Called whenever a session is active: the dashboard is only revealed for
+    // role === "admin" or role === "branch_manager" with non-null assigned_branch_id
     async function handleActiveSession(session) {
       const userId = session && session.user ? session.user.id : null;
 
@@ -1167,29 +1328,43 @@
       // Keep admin content hidden until the role has been confirmed
       hideAdminContent();
 
-      let isAdmin = false;
+      let isAuthorized = false;
+      let resolvedRole = null;
+      let resolvedBranchId = null;
       try {
         const { data, error } = await supabase
           .from("profiles")
-          .select("role")
+          .select("role, assigned_branch_id")
           .eq("id", userId)
           .single();
 
         if (error) {
           console.error("Error verifying admin role:", error);
         } else if (data && data.role === "admin") {
-          isAdmin = true;
+          isAuthorized = true;
+          resolvedRole = "admin";
+        } else if (
+          data &&
+          data.role === "branch_manager" &&
+          data.assigned_branch_id !== null &&
+          data.assigned_branch_id !== undefined
+        ) {
+          isAuthorized = true;
+          resolvedRole = "branch_manager";
+          resolvedBranchId = data.assigned_branch_id;
         }
       } catch (err) {
         console.error("Admin role check exception:", err);
-        isAdmin = false;
+        isAuthorized = false;
       }
 
       // A newer session check started while this one was in flight
       if (checkId !== roleCheckId) return;
 
-      if (isAdmin) {
+      if (isAuthorized) {
         verifiedAdminUserId = userId;
+        currentUserRole = resolvedRole;
+        assignedBranchId = resolvedBranchId;
         showAdminContent(session);
       } else {
         verifiedAdminUserId = null;
@@ -1438,6 +1613,7 @@
       // Lazy-load each tab the first time it is opened
       if (tabName === "menu") loadMenuManager();
       if (tabName === "settings") loadStoreSettings();
+      if (tabName === "branches") loadBranchesTab();
     }
 
     adminTabButtons.forEach(function (button) {
@@ -1463,6 +1639,12 @@
     // Menu Manager
     // ============================================================
     const menuManagerContainer = document.getElementById("admin-menu-manager");
+    const menuModeBar = document.getElementById("menu-mode-bar");
+    const menuModeMasterBtn = document.getElementById("menu-mode-master-btn");
+    const menuModeBranchBtn = document.getElementById("menu-mode-branch-btn");
+    const menuBranchSelectWrap = document.getElementById("menu-branch-select-wrap");
+    const menuBranchSelect = document.getElementById("menu-branch-select");
+    const addDishCard = document.getElementById("add-dish-card");
     const addDishForm = document.getElementById("add-dish-form");
     const dishCategorySelect = document.getElementById("dish-category");
     const dishNameInput = document.getElementById("dish-name");
@@ -1697,10 +1879,295 @@
       return card;
     }
 
+    function getSelectedMenuBranch() {
+      if (!menuManagerBranchId) return null;
+      return branchById.get(String(menuManagerBranchId)) || null;
+    }
+
+    function updateMenuModeUI() {
+      const showModeBar =
+        adminBranchMode === "multi" || currentUserRole === "branch_manager";
+
+      if (!showModeBar) {
+        menuManagerMode = "master";
+        if (menuModeBar) menuModeBar.hidden = true;
+        if (addDishCard) addDishCard.hidden = false;
+        return;
+      }
+
+      if (currentUserRole === "branch_manager") {
+        menuManagerMode = "branch";
+        menuManagerBranchId = assignedBranchId;
+      } else if (!menuManagerBranchId && adminBranches.length > 0) {
+        menuManagerBranchId = adminBranches[0].id;
+      }
+
+      const selectedBranch = getSelectedMenuBranch();
+      const branchLabel = selectedBranch
+        ? "Branch: " + String(selectedBranch.name || "").trim()
+        : "Branch";
+
+      if (menuModeBar) menuModeBar.hidden = false;
+
+      if (menuModeMasterBtn) {
+        menuModeMasterBtn.hidden = currentUserRole !== "admin";
+        menuModeMasterBtn.classList.toggle("is-active", menuManagerMode === "master");
+      }
+
+      if (menuModeBranchBtn) {
+        menuModeBranchBtn.textContent = branchLabel;
+        menuModeBranchBtn.classList.toggle("is-active", menuManagerMode === "branch");
+      }
+
+      if (menuBranchSelectWrap && menuBranchSelect) {
+        const showSelect =
+          currentUserRole === "admin" &&
+          menuManagerMode === "branch" &&
+          adminBranches.length > 0;
+        menuBranchSelectWrap.hidden = !showSelect;
+
+        if (currentUserRole === "admin") {
+          menuBranchSelect.textContent = "";
+          adminBranches.forEach(function (b) {
+            const opt = document.createElement("option");
+            opt.value = String(b.id);
+            const name = String(b.name || "").trim();
+            const city = String(b.city || "").trim();
+            opt.textContent = city ? `${name} (${city})` : name;
+            menuBranchSelect.appendChild(opt);
+          });
+          if (menuManagerBranchId != null) {
+            menuBranchSelect.value = String(menuManagerBranchId);
+          }
+        }
+      }
+
+      if (addDishCard) {
+        addDishCard.hidden =
+          currentUserRole !== "admin" || menuManagerMode !== "master";
+      }
+    }
+
+    function buildBranchMenuItemEditor(item, override) {
+      const card = document.createElement("article");
+      card.className = "menu-item-editor";
+      card.setAttribute("data-item-id", String(item.id));
+
+      const masterAvailable = item.is_available !== false;
+      const branchAvailable = override ? override.is_available !== false : true;
+      const effectiveAvailable = masterAvailable && branchAvailable;
+      const priceOverride =
+        override && override.price_override != null ? override.price_override : null;
+      const effectivePrice = priceOverride != null ? priceOverride : item.price;
+      const categoryName = getMenuCategoryName(item.category_id);
+
+      const masterAvailText = masterAvailable ? "Master: Available" : "Sold out everywhere (master)";
+      const availLabelText = !masterAvailable
+        ? "Sold out everywhere (master)"
+        : branchAvailable
+        ? "Available at branch"
+        : "Unavailable at branch";
+
+      const adminPriceHtml =
+        currentUserRole === "admin"
+          ? `<div class="menu-item-editor-body">
+               <div class="field">
+                 <label>Branch price (Rs) <span class="optional">(blank = inherit master)</span></label>
+                 <input type="number" min="0" step="1" inputmode="numeric" data-field="price_override" placeholder="Inherit (${escapeHTML(
+                   item.price
+                 )})" value="${priceOverride != null ? escapeHTML(priceOverride) : ""}" />
+               </div>
+             </div>
+             <div class="menu-item-editor-actions">
+               <button type="button" class="btn btn-primary btn-sm" data-save-branch-price>Save Price</button>
+             </div>`
+          : "";
+
+      card.innerHTML = `
+        <div class="menu-item-editor-head">
+          <div class="menu-item-editor-title">
+            <span class="menu-item-id">#${escapeHTML(item.id)}</span>
+            <span class="menu-item-category">${escapeHTML(categoryName)}</span>
+            <strong>${escapeHTML(item.name || "")}</strong>
+          </div>
+          <div class="availability-control">
+            <span class="availability-label${effectiveAvailable ? "" : " is-sold-out"}">${escapeHTML(
+              availLabelText
+            )}</span>
+            <label class="switch" title="Toggle branch availability">
+              <input
+                type="checkbox"
+                class="availability-toggle"
+                role="switch"
+                aria-label="Branch availability for ${escapeHTML(item.name || "")}"
+                ${branchAvailable ? "checked" : ""}
+                ${masterAvailable ? "" : "disabled"}
+              />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:0.85rem;color:var(--text-muted);margin-bottom:10px;">
+          <span>Master price: <strong>${escapeHTML(formatOrderMoney(item.price))}</strong></span>
+          <span>Effective price: <strong data-effective-price>${escapeHTML(
+            formatOrderMoney(effectivePrice)
+          )}</strong></span>
+          <span>${escapeHTML(masterAvailText)}</span>
+        </div>
+        ${adminPriceHtml}
+      `;
+
+      const availabilityToggle = card.querySelector(".availability-toggle");
+      const availabilityLabel = card.querySelector(".availability-label");
+
+      if (availabilityToggle && masterAvailable) {
+        availabilityToggle.addEventListener("change", async function () {
+          const nextValue = availabilityToggle.checked;
+          const db = getSupabaseClient();
+          if (!db || !menuManagerBranchId) {
+            availabilityToggle.checked = !nextValue;
+            showToast("Database client or branch is not available.", "error");
+            return;
+          }
+
+          availabilityToggle.disabled = true;
+          try {
+            const { error } = await db
+              .from("branch_menu_items")
+              .upsert(
+                {
+                  branch_id: Number(menuManagerBranchId),
+                  menu_item_id: item.id,
+                  is_available: nextValue,
+                },
+                { onConflict: "branch_id,menu_item_id" }
+              );
+
+            if (error) throw error;
+
+            const existing = branchMenuOverrides.get(String(item.id)) || {
+              branch_id: Number(menuManagerBranchId),
+              menu_item_id: item.id,
+              price_override: null,
+            };
+            existing.is_available = nextValue;
+            branchMenuOverrides.set(String(item.id), existing);
+
+            if (availabilityLabel) {
+              availabilityLabel.textContent = nextValue
+                ? "Available at branch"
+                : "Unavailable at branch";
+              availabilityLabel.classList.toggle("is-sold-out", !nextValue);
+            }
+            showToast(
+              nextValue ? "Item enabled for this branch." : "Item marked unavailable at this branch.",
+              "success"
+            );
+          } catch (err) {
+            console.error("Could not update branch availability:", err);
+            availabilityToggle.checked = !nextValue;
+            showToast(err.message || "Could not update branch availability.", "error");
+          } finally {
+            availabilityToggle.disabled = false;
+          }
+        });
+      }
+
+      const savePriceBtn = card.querySelector("[data-save-branch-price]");
+      if (savePriceBtn && currentUserRole === "admin") {
+        savePriceBtn.addEventListener("click", async function () {
+          const priceInput = card.querySelector('[data-field="price_override"]');
+          const rawText = priceInput ? priceInput.value.trim() : "";
+
+          let nextOverride = null;
+          if (rawText !== "") {
+            const parsed = Number(rawText);
+            if (!Number.isInteger(parsed) || parsed < 0) {
+              showToast("Branch price must be a whole number of 0 or more, or blank.", "error");
+              if (priceInput) priceInput.focus();
+              return;
+            }
+            nextOverride = parsed;
+          }
+
+          const db = getSupabaseClient();
+          if (!db || !menuManagerBranchId) {
+            showToast("Database client or branch is not available.", "error");
+            return;
+          }
+
+          const currentOverride = branchMenuOverrides.get(String(item.id));
+          const currentBranchAvail = currentOverride
+            ? currentOverride.is_available !== false
+            : true;
+
+          savePriceBtn.disabled = true;
+          savePriceBtn.textContent = "Saving…";
+
+          try {
+            const { error } = await db
+              .from("branch_menu_items")
+              .upsert(
+                {
+                  branch_id: Number(menuManagerBranchId),
+                  menu_item_id: item.id,
+                  is_available: currentBranchAvail,
+                  price_override: nextOverride,
+                },
+                { onConflict: "branch_id,menu_item_id" }
+              );
+
+            if (error) throw error;
+
+            branchMenuOverrides.set(String(item.id), {
+              branch_id: Number(menuManagerBranchId),
+              menu_item_id: item.id,
+              is_available: currentBranchAvail,
+              price_override: nextOverride,
+            });
+
+            const effectiveEl = card.querySelector("[data-effective-price]");
+            if (effectiveEl) {
+              effectiveEl.textContent = formatOrderMoney(
+                nextOverride != null ? nextOverride : item.price
+              );
+            }
+
+            showToast("Branch price saved.", "success");
+          } catch (err) {
+            console.error("Could not save branch price:", err);
+            showToast(err.message || "Could not save branch price.", "error");
+          } finally {
+            savePriceBtn.disabled = false;
+            savePriceBtn.textContent = "Save Price";
+          }
+        });
+      }
+
+      return card;
+    }
+
+    async function loadBranchOverridesForMenu() {
+      branchMenuOverrides = new Map();
+      const db = getSupabaseClient();
+      if (!db || !menuManagerBranchId) return;
+
+      const { data, error } = await db
+        .from("branch_menu_items")
+        .select("menu_item_id, is_available, price_override")
+        .eq("branch_id", Number(menuManagerBranchId));
+
+      if (error) throw error;
+      (Array.isArray(data) ? data : []).forEach(function (row) {
+        branchMenuOverrides.set(String(row.menu_item_id), row);
+      });
+    }
+
     function renderMenuManager() {
       if (!menuManagerContainer) return;
 
       menuManagerContainer.textContent = "";
+      updateMenuModeUI();
 
       if (menuItems.length === 0) {
         menuManagerContainer.appendChild(
@@ -1715,7 +2182,13 @@
 
       const fragment = document.createDocumentFragment();
       menuItems.forEach(function (item) {
-        fragment.appendChild(buildMenuItemEditor(item));
+        if (menuManagerMode === "branch") {
+          fragment.appendChild(
+            buildBranchMenuItemEditor(item, branchMenuOverrides.get(String(item.id)))
+          );
+        } else {
+          fragment.appendChild(buildMenuItemEditor(item));
+        }
       });
       menuManagerContainer.appendChild(fragment);
     }
@@ -1745,7 +2218,7 @@
       }
 
       try {
-        const [categoriesResult, itemsResult] = await Promise.all([
+        const [categoriesResult, itemsResult, modeResult] = await Promise.all([
           db
             .from("categories")
             .select("id, name, sort_order")
@@ -1754,13 +2227,37 @@
             .from("menu_items")
             .select("id, category_id, name, description, price, image_url, is_available")
             .order("id", { ascending: true }),
+          db
+            .from("settings")
+            .select("value")
+            .eq("key", "branch_mode")
+            .maybeSingle(),
         ]);
 
         if (categoriesResult.error) throw categoriesResult.error;
         if (itemsResult.error) throw itemsResult.error;
 
+        adminBranchMode =
+          !modeResult.error && modeResult.data && modeResult.data.value === "multi"
+            ? "multi"
+            : "single";
+
         menuCategories = Array.isArray(categoriesResult.data) ? categoriesResult.data : [];
         menuItems = Array.isArray(itemsResult.data) ? itemsResult.data : [];
+
+        if (currentUserRole === "branch_manager") {
+          menuManagerMode = "branch";
+          menuManagerBranchId = assignedBranchId;
+        } else if (adminBranchMode !== "multi") {
+          menuManagerMode = "master";
+        } else if (!menuManagerBranchId && adminBranches.length > 0) {
+          menuManagerBranchId = adminBranches[0].id;
+        }
+
+        if (menuManagerMode === "branch" && menuManagerBranchId) {
+          await loadBranchOverridesForMenu();
+        }
+
         isMenuManagerLoaded = true;
 
         populateDishCategorySelect();
@@ -1782,6 +2279,47 @@
           refreshMenuManagerBtn.textContent = "↻ Refresh";
         }
       }
+    }
+
+    if (menuModeMasterBtn) {
+      menuModeMasterBtn.addEventListener("click", function () {
+        if (currentUserRole !== "admin" || menuManagerMode === "master") return;
+        menuManagerMode = "master";
+        renderMenuManager();
+      });
+    }
+
+    if (menuModeBranchBtn) {
+      menuModeBranchBtn.addEventListener("click", async function () {
+        if (menuManagerMode === "branch") return;
+        menuManagerMode = "branch";
+        if (currentUserRole === "branch_manager") {
+          menuManagerBranchId = assignedBranchId;
+        } else if (!menuManagerBranchId && adminBranches.length > 0) {
+          menuManagerBranchId = adminBranches[0].id;
+        }
+        try {
+          await loadBranchOverridesForMenu();
+          renderMenuManager();
+        } catch (err) {
+          console.error("Could not load branch overrides:", err);
+          showToast(err.message || "Could not load branch menu.", "error");
+        }
+      });
+    }
+
+    if (menuBranchSelect) {
+      menuBranchSelect.addEventListener("change", async function () {
+        if (currentUserRole !== "admin") return;
+        menuManagerBranchId = menuBranchSelect.value ? Number(menuBranchSelect.value) : null;
+        try {
+          await loadBranchOverridesForMenu();
+          renderMenuManager();
+        } catch (err) {
+          console.error("Could not load branch overrides:", err);
+          showToast(err.message || "Could not load branch menu.", "error");
+        }
+      });
     }
 
     // Add New Dish — `id` is intentionally omitted so Postgres assigns it
@@ -2082,6 +2620,747 @@
             saveStoreSettingsBtn.textContent = "Save Settings";
           }
         }
+      });
+    }
+
+    // ============================================================
+    // Branches & Mode Tab
+    // ============================================================
+    const branchesModeCard = document.getElementById("branches-mode-card");
+    const addBranchCard = document.getElementById("add-branch-card");
+    const addBranchForm = document.getElementById("add-branch-form");
+    const branchesListEl = document.getElementById("admin-branches-list");
+    const refreshBranchesBtn = document.getElementById("refresh-branches-btn");
+    const branchModeSelect = document.getElementById("setting-branch-mode");
+    const defaultBranchSelect = document.getElementById("setting-default-branch");
+    const branchModeWarningEl = document.getElementById("branch-mode-warning");
+    const saveBranchModeBtn = document.getElementById("save-branch-mode-btn");
+    const branchesListTitle = document.getElementById("branches-list-title");
+    const branchesListSubtitle = document.getElementById("branches-list-subtitle");
+
+    const BRANCH_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
+    const BRANCH_SLUG_REGEX = /^[a-z0-9-]+$/;
+
+    function generateBranchSlug(city, name) {
+      return (String(city || "") + " " + String(name || ""))
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+    }
+
+    function updateBranchModeWarning() {
+      if (!branchModeWarningEl || !branchModeSelect) return;
+      const activeCount = adminBranches.filter(function (b) {
+        return b.is_active !== false;
+      }).length;
+      if (branchModeSelect.value === "multi" && activeCount < 2) {
+        branchModeWarningEl.textContent =
+          "Warning: Multi-branch mode requires at least 2 active branches. Currently you have " +
+          activeCount +
+          " active branch" +
+          (activeCount === 1 ? "" : "es") +
+          ", so the storefront will stay in single-branch behaviour until at least 2 branches are active.";
+        branchModeWarningEl.hidden = false;
+      } else {
+        branchModeWarningEl.textContent = "";
+        branchModeWarningEl.hidden = true;
+      }
+    }
+
+    function populateBranchModeControls() {
+      if (branchModeSelect) {
+        branchModeSelect.value = adminBranchMode === "multi" ? "multi" : "single";
+      }
+      if (defaultBranchSelect) {
+        defaultBranchSelect.textContent = "";
+        const activeBranches = adminBranches.filter(function (b) {
+          return b.is_active !== false;
+        });
+        if (activeBranches.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No active branches";
+          defaultBranchSelect.appendChild(opt);
+        } else {
+          activeBranches.forEach(function (b) {
+            const opt = document.createElement("option");
+            opt.value = String(b.id);
+            const name = String(b.name || "").trim();
+            const city = String(b.city || "").trim();
+            opt.textContent = city ? `${name} (${city})` : name;
+            defaultBranchSelect.appendChild(opt);
+          });
+          if (
+            adminDefaultBranchId != null &&
+            activeBranches.some((b) => Number(b.id) === Number(adminDefaultBranchId))
+          ) {
+            defaultBranchSelect.value = String(adminDefaultBranchId);
+          } else {
+            defaultBranchSelect.value = String(activeBranches[0].id);
+          }
+        }
+      }
+      updateBranchModeWarning();
+    }
+
+    function buildBranchFormHTML(branch, secretChatId, isNew) {
+      const b = branch || {};
+      const val = (v, fallback) =>
+        escapeHTML(v !== undefined && v !== null ? v : fallback !== undefined ? fallback : "");
+      const openVal = escapeHTML(normalizeSettingTime(b.open_time) || "12:00");
+      const closeVal = escapeHTML(normalizeSettingTime(b.close_time) || "00:00");
+      const isAccepting = b.accepting_orders !== false;
+      const isActive = b.is_active !== false;
+
+      return `
+        <div class="admin-form-grid">
+          <div class="field">
+            <label>Branch Name</label>
+            <input type="text" data-b-field="name" value="${val(b.name)}" placeholder="e.g. DHA Phase 5" required />
+          </div>
+          <div class="field">
+            <label>City</label>
+            <input type="text" data-b-field="city" value="${val(b.city)}" placeholder="e.g. Lahore" required />
+          </div>
+          <div class="field">
+            <label>Slug <span class="optional">(lowercase, numbers, hyphens)</span></label>
+            <input type="text" data-b-field="slug" value="${val(b.slug)}" placeholder="lahore-dha-phase-5" required />
+          </div>
+          <div class="field">
+            <label>Phone <span class="optional">(Pakistani mobile)</span></label>
+            <input type="tel" data-b-field="phone" value="${val(b.phone)}" placeholder="03001234567" required />
+          </div>
+          <div class="field admin-form-span-2">
+            <label>Address</label>
+            <input type="text" data-b-field="address" value="${val(b.address)}" placeholder="Street, sector, city" />
+          </div>
+          <div class="field">
+            <label>Latitude <span class="optional">(-90 to 90, optional)</span></label>
+            <input type="number" step="any" data-b-field="lat" value="${val(b.lat)}" placeholder="31.4697" />
+          </div>
+          <div class="field">
+            <label>Longitude <span class="optional">(-180 to 180, optional)</span></label>
+            <input type="number" step="any" data-b-field="lng" value="${val(b.lng)}" placeholder="74.4071" />
+          </div>
+          <div class="field">
+            <label>Opening Time</label>
+            <input type="time" data-b-field="open_time" value="${openVal}" />
+          </div>
+          <div class="field">
+            <label>Closing Time</label>
+            <input type="time" data-b-field="close_time" value="${closeVal}" />
+          </div>
+          <div class="field">
+            <label>Max Delivery km</label>
+            <input type="number" min="0" step="any" data-b-field="max_delivery_km" value="${val(b.max_delivery_km, 10)}" />
+          </div>
+          <div class="field">
+            <label>Base Delivery km</label>
+            <input type="number" min="0" step="any" data-b-field="base_delivery_km" value="${val(b.base_delivery_km, 3)}" />
+          </div>
+          <div class="field">
+            <label>Base Delivery Fee (Rs)</label>
+            <input type="number" min="0" step="1" data-b-field="base_delivery_fee" value="${val(b.base_delivery_fee, 150)}" />
+          </div>
+          <div class="field">
+            <label>Extra km Fee (Rs)</label>
+            <input type="number" min="0" step="1" data-b-field="extra_km_fee" value="${val(b.extra_km_fee, 30)}" />
+          </div>
+          <div class="field">
+            <label>Min Delivery Order (Rs)</label>
+            <input type="number" min="0" step="1" data-b-field="min_delivery_order" value="${val(b.min_delivery_order, 0)}" />
+          </div>
+          <div class="field">
+            <label>Sort Order</label>
+            <input type="number" min="0" step="1" data-b-field="sort_order" value="${val(b.sort_order, 0)}" />
+          </div>
+          <div class="field admin-form-span-2">
+            <label>Telegram Chat ID <span class="optional">(stored securely in branch_secrets)</span></label>
+            <input type="text" data-b-field="telegram_chat_id" value="${val(secretChatId)}" placeholder="e.g. -1001234567890" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" data-b-field="accepting_orders" ${isAccepting ? "checked" : ""} />
+              <span>Accepting orders</span>
+            </label>
+          </div>
+          <div class="field">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" data-b-field="is_active" ${isActive ? "checked" : ""} />
+              <span>Active branch</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-error" data-b-error role="alert" hidden></div>
+        <div class="admin-form-actions" style="margin-top:12px;">
+          <button type="submit" class="btn btn-primary btn-sm" data-b-submit>${
+            isNew ? "Create Branch" : "Save Branch"
+          }</button>
+        </div>
+      `;
+    }
+
+    function wireSlugAutoGen(container, isNew) {
+      const nameIn = container.querySelector('[data-b-field="name"]');
+      const cityIn = container.querySelector('[data-b-field="city"]');
+      const slugIn = container.querySelector('[data-b-field="slug"]');
+      if (!nameIn || !cityIn || !slugIn) return;
+
+      let slugManuallyEdited = !isNew && Boolean(slugIn.value.trim());
+      slugIn.addEventListener("input", function () {
+        slugManuallyEdited = slugIn.value.trim() !== "";
+      });
+
+      const maybeUpdate = function () {
+        if (slugManuallyEdited) return;
+        slugIn.value = generateBranchSlug(cityIn.value, nameIn.value);
+      };
+      nameIn.addEventListener("input", maybeUpdate);
+      cityIn.addEventListener("input", maybeUpdate);
+    }
+
+    function parseBranchFormValues(container, existingBranch) {
+      const getVal = (field) => {
+        const el = container.querySelector(`[data-b-field="${field}"]`);
+        return el ? el.value.trim() : "";
+      };
+      const getChecked = (field) => {
+        const el = container.querySelector(`[data-b-field="${field}"]`);
+        return el ? Boolean(el.checked) : false;
+      };
+
+      const name = getVal("name");
+      const city = getVal("city");
+      let slug = getVal("slug");
+      if (!slug && (city || name)) {
+        slug = generateBranchSlug(city, name);
+      }
+      const phone = getVal("phone");
+      const address = getVal("address");
+      const latRaw = getVal("lat");
+      const lngRaw = getVal("lng");
+      const open_time = getVal("open_time");
+      const close_time = getVal("close_time");
+      const accepting_orders = getChecked("accepting_orders");
+      const is_active = getChecked("is_active");
+      const telegram_chat_id = getVal("telegram_chat_id");
+
+      if (!name) return { error: "Branch name is required." };
+      if (!city) return { error: "City is required." };
+      if (!slug || !BRANCH_SLUG_REGEX.test(slug)) {
+        return { error: "Slug must contain lowercase letters, numbers, and hyphens only." };
+      }
+
+      const duplicateSlug = adminBranches.some(function (b) {
+        if (existingBranch && Number(b.id) === Number(existingBranch.id)) return false;
+        return String(b.slug || "").toLowerCase() === slug;
+      });
+      if (duplicateSlug) {
+        return { error: "Slug must be unique — another branch already uses this slug." };
+      }
+
+      const compactPhone = phone.replace(/\s+/g, "");
+      if (!compactPhone || !BRANCH_PHONE_REGEX.test(compactPhone)) {
+        return { error: "Phone must be a valid Pakistani mobile number (e.g. 03001234567 or +923001234567)." };
+      }
+
+      let lat = null;
+      if (latRaw !== "") {
+        lat = Number(latRaw);
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+          return { error: "Latitude must be between -90 and 90, or left empty." };
+        }
+      }
+
+      let lng = null;
+      if (lngRaw !== "") {
+        lng = Number(lngRaw);
+        if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+          return { error: "Longitude must be between -180 and 180, or left empty." };
+        }
+      }
+
+      const numericFields = [
+        ["max_delivery_km", "Max delivery km"],
+        ["base_delivery_km", "Base delivery km"],
+        ["base_delivery_fee", "Base delivery fee"],
+        ["extra_km_fee", "Extra km fee"],
+        ["min_delivery_order", "Min delivery order"],
+        ["sort_order", "Sort order"],
+      ];
+      const parsedNums = {};
+      for (let i = 0; i < numericFields.length; i++) {
+        const key = numericFields[i][0];
+        const label = numericFields[i][1];
+        const raw = getVal(key);
+        if (raw === "") {
+          parsedNums[key] = 0;
+        } else {
+          const num = Number(raw);
+          if (!Number.isFinite(num) || num < 0) {
+            return { error: `${label} must be 0 or greater.` };
+          }
+          parsedNums[key] = num;
+        }
+      }
+
+      // Guard against deactivating default branch in single mode or last active branch
+      if (existingBranch && existingBranch.is_active !== false && !is_active) {
+        if (
+          adminBranchMode !== "multi" &&
+          adminDefaultBranchId != null &&
+          Number(existingBranch.id) === Number(adminDefaultBranchId)
+        ) {
+          return { error: "Cannot deactivate the default branch while in single mode." };
+        }
+        const activeCount = adminBranches.filter(function (b) {
+          return b.is_active !== false;
+        }).length;
+        if (activeCount <= 1) {
+          return { error: "Cannot deactivate the last active branch." };
+        }
+      }
+
+      return {
+        branchPayload: {
+          name,
+          slug,
+          city,
+          address: address || null,
+          phone: compactPhone,
+          lat,
+          lng,
+          open_time: open_time || null,
+          close_time: close_time || null,
+          accepting_orders,
+          is_active,
+          ...parsedNums,
+        },
+        telegram_chat_id: telegram_chat_id || null,
+      };
+    }
+
+    function buildAdminBranchCard(branch) {
+      const card = document.createElement("article");
+      card.className = "menu-item-editor";
+      card.setAttribute("data-branch-id", String(branch.id));
+
+      const secretChatId = branchSecretsMap.get(String(branch.id)) || "";
+      const header = document.createElement("div");
+      header.className = "menu-item-editor-head";
+
+      const title = document.createElement("div");
+      title.className = "menu-item-editor-title";
+      title.appendChild(makeElement("span", "menu-item-id", "#" + branch.id));
+      title.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
+      title.appendChild(makeElement("strong", "", branch.name || ""));
+
+      const statusBadge = makeElement(
+        "span",
+        "availability-label" + (branch.is_active !== false ? "" : " is-sold-out"),
+        branch.is_active !== false ? "Active" : "Inactive"
+      );
+      header.append(title, statusBadge);
+
+      const formEl = document.createElement("form");
+      formEl.noValidate = true;
+      formEl.innerHTML = buildBranchFormHTML(branch, secretChatId, false);
+      wireSlugAutoGen(formEl, false);
+
+      formEl.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        const errEl = formEl.querySelector("[data-b-error]");
+        const submitBtn = formEl.querySelector("[data-b-submit]");
+        if (errEl) {
+          errEl.textContent = "";
+          errEl.hidden = true;
+        }
+
+        const parsed = parseBranchFormValues(formEl, branch);
+        if (parsed.error) {
+          if (errEl) {
+            errEl.textContent = parsed.error;
+            errEl.hidden = false;
+          }
+          return;
+        }
+
+        const db = getSupabaseClient();
+        if (!db) return;
+
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Saving…";
+        }
+
+        try {
+          const { error: branchErr } = await db
+            .from("branches")
+            .update(parsed.branchPayload)
+            .eq("id", branch.id);
+          if (branchErr) throw branchErr;
+
+          const { error: secretErr } = await db
+            .from("branch_secrets")
+            .upsert(
+              {
+                branch_id: branch.id,
+                telegram_chat_id: parsed.telegram_chat_id,
+              },
+              { onConflict: "branch_id" }
+            );
+          if (secretErr) throw secretErr;
+
+          showToast("Branch updated.", "success");
+          await loadAdminBranches();
+          await loadBranchesTab(true);
+        } catch (err) {
+          console.error("Failed to update branch:", err);
+          if (errEl) {
+            errEl.textContent = err.message || "Could not update branch.";
+            errEl.hidden = false;
+          }
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Save Branch";
+          }
+        }
+      });
+
+      card.append(header, formEl);
+      return card;
+    }
+
+    function buildManagerBranchCard(branch) {
+      const card = document.createElement("article");
+      card.className = "menu-item-editor";
+      card.setAttribute("data-branch-id", String(branch.id));
+
+      const header = document.createElement("div");
+      header.className = "menu-item-editor-head";
+      const title = document.createElement("div");
+      title.className = "menu-item-editor-title";
+      title.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
+      title.appendChild(makeElement("strong", "", branch.name || ""));
+      header.appendChild(title);
+
+      const formEl = document.createElement("form");
+      formEl.noValidate = true;
+
+      const openVal = escapeHTML(normalizeSettingTime(branch.open_time) || "12:00");
+      const closeVal = escapeHTML(normalizeSettingTime(branch.close_time) || "00:00");
+      const isAccepting = branch.accepting_orders !== false;
+
+      formEl.innerHTML = `
+        <div class="admin-form-grid">
+          <div class="field admin-form-span-2">
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
+              <input type="checkbox" data-mgr-accepting ${isAccepting ? "checked" : ""} />
+              <span><strong>Accepting orders</strong></span>
+            </label>
+          </div>
+          <div class="field">
+            <label>Opening Time</label>
+            <input type="time" data-mgr-open value="${openVal}" />
+          </div>
+          <div class="field">
+            <label>Closing Time</label>
+            <input type="time" data-mgr-close value="${closeVal}" />
+          </div>
+        </div>
+        <div class="form-error" data-mgr-error role="alert" hidden></div>
+        <div class="admin-form-actions" style="margin-top:12px;">
+          <button type="submit" class="btn btn-primary btn-sm" data-mgr-save>Save Branch Hours &amp; Status</button>
+        </div>
+      `;
+
+      formEl.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        const errEl = formEl.querySelector("[data-mgr-error]");
+        const saveBtn = formEl.querySelector("[data-mgr-save]");
+        if (errEl) {
+          errEl.textContent = "";
+          errEl.hidden = true;
+        }
+
+        const accepting_orders = Boolean(formEl.querySelector("[data-mgr-accepting]")?.checked);
+        const open_time = formEl.querySelector("[data-mgr-open]")?.value || null;
+        const close_time = formEl.querySelector("[data-mgr-close]")?.value || null;
+
+        const db = getSupabaseClient();
+        if (!db) return;
+
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "Saving…";
+        }
+
+        try {
+          const { error } = await db
+            .from("branches")
+            .update({ accepting_orders, open_time, close_time })
+            .eq("id", branch.id);
+
+          if (error) throw error;
+
+          showToast("Branch status & hours updated.", "success");
+          await loadAdminBranches();
+          await loadBranchesTab(true);
+        } catch (err) {
+          console.error("Manager branch update failed:", err);
+          if (errEl) {
+            errEl.textContent = err.message || "Could not update branch.";
+            errEl.hidden = false;
+          }
+        } finally {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Save Branch Hours & Status";
+          }
+        }
+      });
+
+      card.append(header, formEl);
+      return card;
+    }
+
+    function renderBranchesTab() {
+      const isAdmin = currentUserRole === "admin";
+      if (branchesModeCard) branchesModeCard.hidden = !isAdmin;
+      if (addBranchCard) addBranchCard.hidden = !isAdmin;
+
+      if (branchesListTitle) {
+        branchesListTitle.textContent = isAdmin ? "Branches" : "My Branch";
+      }
+      if (branchesListSubtitle) {
+        branchesListSubtitle.textContent = isAdmin
+          ? "Edit branch details, delivery rules, hours, and Telegram alerts."
+          : "Toggle order acceptance and update opening hours for your branch.";
+      }
+
+      if (isAdmin) {
+        populateBranchModeControls();
+        if (addBranchForm) {
+          addBranchForm.innerHTML = buildBranchFormHTML({}, "", true);
+          wireSlugAutoGen(addBranchForm, true);
+        }
+      }
+
+      if (!branchesListEl) return;
+      branchesListEl.textContent = "";
+
+      if (adminBranches.length === 0) {
+        branchesListEl.appendChild(makeElement("p", "text-muted", "No branches found."));
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      adminBranches.forEach(function (branch) {
+        if (isAdmin) {
+          fragment.appendChild(buildAdminBranchCard(branch));
+        } else {
+          fragment.appendChild(buildManagerBranchCard(branch));
+        }
+      });
+      branchesListEl.appendChild(fragment);
+    }
+
+    async function loadBranchesTab(force) {
+      if (!branchesListEl) return;
+      if (isBranchesTabLoading) return;
+      if (isBranchesTabLoaded && !force) return;
+
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      isBranchesTabLoading = true;
+      branchesListEl.setAttribute("aria-busy", "true");
+      if (refreshBranchesBtn) {
+        refreshBranchesBtn.disabled = true;
+        refreshBranchesBtn.textContent = "Refreshing…";
+      }
+
+      try {
+        const branchesPromise = db
+          .from("branches")
+          .select("*")
+          .order("city", { ascending: true })
+          .order("sort_order", { ascending: true });
+
+        if (currentUserRole === "admin") {
+          const [branchesRes, settingsRes, secretsRes] = await Promise.all([
+            branchesPromise,
+            db
+              .from("settings")
+              .select("key, value")
+              .in("key", ["branch_mode", "default_branch_id"]),
+            db.from("branch_secrets").select("branch_id, telegram_chat_id"),
+          ]);
+
+          if (branchesRes.error) throw branchesRes.error;
+          adminBranches = Array.isArray(branchesRes.data) ? branchesRes.data : [];
+          branchById = new Map(adminBranches.map((b) => [String(b.id), b]));
+
+          if (!settingsRes.error && Array.isArray(settingsRes.data)) {
+            settingsRes.data.forEach(function (row) {
+              if (row.key === "branch_mode") {
+                adminBranchMode = row.value === "multi" ? "multi" : "single";
+              } else if (row.key === "default_branch_id") {
+                adminDefaultBranchId = row.value ? Number(row.value) : null;
+              }
+            });
+          }
+
+          branchSecretsMap = new Map();
+          if (!secretsRes.error && Array.isArray(secretsRes.data)) {
+            secretsRes.data.forEach(function (row) {
+              if (row && row.branch_id != null) {
+                branchSecretsMap.set(String(row.branch_id), row.telegram_chat_id || "");
+              }
+            });
+          }
+        } else {
+          const branchesRes = await branchesPromise;
+          if (branchesRes.error) throw branchesRes.error;
+          adminBranches = Array.isArray(branchesRes.data) ? branchesRes.data : [];
+          branchById = new Map(adminBranches.map((b) => [String(b.id), b]));
+        }
+
+        isBranchesTabLoaded = true;
+        renderBranchesTab();
+      } catch (err) {
+        console.error("Could not load Branches tab:", err);
+        isBranchesTabLoaded = false;
+        branchesListEl.textContent = "";
+        branchesListEl.appendChild(
+          makeElement("p", "text-muted", "Could not load branches. Use Refresh to try again.")
+        );
+        showToast(err.message || "Could not load branches.", "error");
+      } finally {
+        isBranchesTabLoading = false;
+        branchesListEl.setAttribute("aria-busy", "false");
+        if (refreshBranchesBtn) {
+          refreshBranchesBtn.disabled = false;
+          refreshBranchesBtn.textContent = "↻ Refresh";
+        }
+      }
+    }
+
+    if (branchModeSelect) {
+      branchModeSelect.addEventListener("change", updateBranchModeWarning);
+    }
+
+    if (saveBranchModeBtn) {
+      saveBranchModeBtn.addEventListener("click", async function () {
+        if (currentUserRole !== "admin") return;
+        const nextMode =
+          branchModeSelect && branchModeSelect.value === "multi" ? "multi" : "single";
+        const nextDefaultId = defaultBranchSelect ? defaultBranchSelect.value : "";
+
+        saveBranchModeBtn.disabled = true;
+        saveBranchModeBtn.textContent = "Saving…";
+
+        try {
+          const entries = [["branch_mode", nextMode]];
+          if (nextDefaultId) {
+            entries.push(["default_branch_id", nextDefaultId]);
+          }
+          await upsertStoreSettings(entries);
+
+          adminBranchMode = nextMode;
+          adminDefaultBranchId = nextDefaultId ? Number(nextDefaultId) : null;
+          isMenuManagerLoaded = false;
+          updateBranchModeWarning();
+
+          const activeCount = adminBranches.filter((b) => b.is_active !== false).length;
+          if (nextMode === "multi" && activeCount < 2) {
+            showToast("Mode saved, but fewer than 2 branches are active.", "error");
+          } else {
+            showToast("Branch mode settings saved.", "success");
+          }
+        } catch (err) {
+          console.error("Could not save branch mode settings:", err);
+          showToast(err.message || "Could not save branch mode settings.", "error");
+        } finally {
+          saveBranchModeBtn.disabled = false;
+          saveBranchModeBtn.textContent = "Save Mode Settings";
+        }
+      });
+    }
+
+    if (addBranchForm) {
+      addBranchForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        if (currentUserRole !== "admin") return;
+
+        const errEl = addBranchForm.querySelector("[data-b-error]");
+        const submitBtn = addBranchForm.querySelector("[data-b-submit]");
+        if (errEl) {
+          errEl.textContent = "";
+          errEl.hidden = true;
+        }
+
+        const parsed = parseBranchFormValues(addBranchForm, null);
+        if (parsed.error) {
+          if (errEl) {
+            errEl.textContent = parsed.error;
+            errEl.hidden = false;
+          }
+          return;
+        }
+
+        const db = getSupabaseClient();
+        if (!db) return;
+
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Creating…";
+        }
+
+        try {
+          const { data: inserted, error: insertErr } = await db
+            .from("branches")
+            .insert(parsed.branchPayload)
+            .select("id")
+            .single();
+          if (insertErr) throw insertErr;
+
+          if (inserted && inserted.id != null) {
+            const { error: secretErr } = await db
+              .from("branch_secrets")
+              .upsert(
+                {
+                  branch_id: inserted.id,
+                  telegram_chat_id: parsed.telegram_chat_id,
+                },
+                { onConflict: "branch_id" }
+              );
+            if (secretErr) throw secretErr;
+          }
+
+          showToast("Branch created.", "success");
+          await loadAdminBranches();
+          await loadBranchesTab(true);
+        } catch (err) {
+          console.error("Failed to create branch:", err);
+          if (errEl) {
+            errEl.textContent = err.message || "Could not create branch.";
+            errEl.hidden = false;
+          }
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Create Branch";
+          }
+        }
+      });
+    }
+
+    if (refreshBranchesBtn) {
+      refreshBranchesBtn.addEventListener("click", function () {
+        loadBranchesTab(true);
       });
     }
   }

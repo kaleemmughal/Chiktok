@@ -2494,3 +2494,241 @@ a.order-phone:hover {
     align-items: flex-start;
   }
 }
+
+/* ============================================================
+   Multi-branch selector pill, modal & cart/checkout states
+   ============================================================ */
+.branch-pill-slot[hidden] { display: none; }
+
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.branch-pill:hover {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.branch-pill-change {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.branch-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(20, 14, 10, 0.58);
+  backdrop-filter: blur(3px);
+}
+
+.branch-modal-overlay[hidden] { display: none; }
+
+.branch-modal {
+  width: 100%;
+  max-width: 540px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.branch-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 22px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.branch-modal-head h2 {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.branch-modal-sub {
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.branch-modal-body {
+  padding: 18px 22px 22px;
+  overflow-y: auto;
+}
+
+.branch-step-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.branch-city-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.branch-city-btn {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.branch-city-btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.branch-row {
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.branch-row:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.branch-row.is-selected {
+  border-color: var(--primary);
+  background: #fff9f6;
+}
+
+.branch-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.branch-row-name {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.branch-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.branch-badge--open {
+  background: #e6f4ea;
+  color: var(--success);
+}
+
+.branch-badge--closed {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.branch-row-address,
+.branch-row-hours {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.checkout-branch-banner {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.checkout-branch-pickup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.cart-item--unavailable .cart-item-info h4,
+.summary-item--unavailable .name {
+  color: var(--text-muted);
+}
+
+.cart-item-unavailable,
+.summary-item-unavailable {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.summary-remove-btn {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #f5c6c6;
+  background: #fdecec;
+  color: var(--danger);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.summary-remove-btn:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+@media (max-width: 640px) {
+  .branch-pill {
+    padding: 6px 10px;
+    font-size: 0.76rem;
+  }
+  .branch-modal-head,
+  .branch-modal-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

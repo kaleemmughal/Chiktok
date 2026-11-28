@@ -420,6 +420,9 @@ function buildSummaryPanel(order, status, isPickup) {
   appendMetaItem(meta, "Placed", formatTrackDateTime(order.created_at) || "—");
   panel.appendChild(meta);
 
+  const branchBlock = buildBranchBlock(order.branches);
+  if (branchBlock) panel.appendChild(branchBlock);
+
   // Items
   const items = Array.isArray(order.order_items) ? order.order_items : [];
   const itemsList = makeElement("ul", "track-items");
@@ -472,6 +475,52 @@ function buildSummaryPanel(order, status, isPickup) {
   panel.appendChild(totals);
 
   return panel;
+}
+
+function buildBranchBlock(branch) {
+  if (!branch || typeof branch !== "object") return null;
+
+  const name = String(branch.name || "").trim();
+  const city = String(branch.city || "").trim();
+  const address = String(branch.address || "").trim();
+  const phone = String(branch.phone || "").trim();
+
+  if (!name && !city && !address && !phone) return null;
+
+  const box = makeElement("div", "track-meta-item track-branch");
+  box.style.marginBottom = "18px";
+
+  const titleParts = [];
+  if (name) titleParts.push(name);
+  if (city) titleParts.push(city);
+  if (titleParts.length) {
+    box.appendChild(
+      makeElement("div", "track-meta-value", "Preparing at: " + titleParts.join(", "))
+    );
+  }
+
+  if (address) {
+    const addrEl = makeElement("div", "track-branch-address", address);
+    addrEl.style.fontSize = "0.84rem";
+    addrEl.style.color = "var(--text-muted)";
+    addrEl.style.marginTop = "4px";
+    box.appendChild(addrEl);
+  }
+
+  if (phone) {
+    const telDigits = phone.replace(/[^\d+]/g, "");
+    if (telDigits) {
+      const phoneWrap = makeElement("div", "track-branch-phone");
+      phoneWrap.style.fontSize = "0.84rem";
+      phoneWrap.style.marginTop = "4px";
+      const phoneLink = makeElement("a", "track-contact-link", phone);
+      phoneLink.href = "tel:" + telDigits;
+      phoneWrap.appendChild(phoneLink);
+      box.appendChild(phoneWrap);
+    }
+  }
+
+  return box;
 }
 
 function appendMetaItem(parent, label, value) {

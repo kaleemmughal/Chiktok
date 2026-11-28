@@ -57,7 +57,92 @@ export async function onRequestPost(context) {
     qtyById.set(id, mergedQty);
   }
 
-  // 4. Fetch real prices & availability from Supabase using secret_role key
+  // 4. Fetch store settings (accepting_orders, branch_mode, default_branch_id)
+  const settingsRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/settings?key=in.(accepting_orders,branch_mode,default_branch_id)&select=key,value`,
+    {
+      headers: {
+        apikey: env.SUPABASE_SECRET_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+      }
+    }
+  );
+
+  if (!settingsRes.ok) {
+    const errText = await settingsRes.text();
+    console.error("Store settings lookup failed:", errText);
+    return Response.json({ error: "Could not verify store status." }, { status: 500 });
+  }
+
+  const settingsData = await settingsRes.json();
+  const settingsMap = {};
+  if (Array.isArray(settingsData)) {
+    for (const row of settingsData) {
+      if (row && row.key != null) {
+        settingsMap[row.key] =
+          row.value !== undefined && row.value !== null ? String(row.value) : "";
+      }
+    }
+  }
+
+  // Refuse the order while the store is closed (accepting_orders !== 'true')
+  if (settingsMap.accepting_orders !== "true") {
+    return Response.json(
+      { error: "Sorry, we are currently closed and not accepting orders right now." },
+      { status: 400 }
+    );
+  }
+
+  // 5. Resolve and validate branch
+  const mode = settingsMap.branch_mode === "multi" ? "multi" : "single";
+  const branchId =
+    mode === "multi" ? Number(body.branch_id) : Number(settingsMap.default_branch_id);
+
+  if (!Number.isInteger(branchId) || branchId <= 0) {
+    if (mode === "multi") {
+      return Response.json(
+        { error: "Please select a restaurant branch before ordering." },
+        { status: 400 }
+      );
+    }
+    console.error("Invalid default_branch_id in settings:", settingsMap.default_branch_id);
+    return Response.json({ error: "Store is not configured correctly." }, { status: 500 });
+  }
+
+  const branchRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=id,name,is_active,accepting_orders`,
+    {
+      headers: {
+        apikey: env.SUPABASE_SECRET_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+      }
+    }
+  );
+
+  if (!branchRes.ok) {
+    console.error("Branch lookup failed:", await branchRes.text());
+    return Response.json({ error: "Could not verify restaurant branch." }, { status: 500 });
+  }
+
+  const branchRows = await branchRes.json();
+  const branch = Array.isArray(branchRows) ? branchRows[0] : branchRows;
+
+  if (!branch || !branch.is_active) {
+    if (mode === "multi") {
+      return Response.json({ error: "That branch is not available." }, { status: 400 });
+    }
+    console.error("Default branch not found or inactive:", branchId);
+    return Response.json({ error: "Store is not configured correctly." }, { status: 500 });
+  }
+
+  if (!branch.accepting_orders) {
+    return Response.json(
+      { error: `Sorry, ${branch.name} is not accepting orders right now.` },
+      { status: 400 }
+    );
+  }
+
+  // 6. Fetch real prices & availability from Supabase using secret_role key
   const uniqueIds = Array.from(qtyById.keys());
   const inFilter = `(${uniqueIds.join(",")})`;
   const dbRes = await fetch(
@@ -76,7 +161,26 @@ export async function onRequestPost(context) {
   const dbItems = await dbRes.json();
   const dbMap = new Map(dbItems.map(item => [item.id, item]));
 
-  // 5. Ensure every requested item exists AND is currently available
+  const branchMenuRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/branch_menu_items?branch_id=eq.${branchId}&menu_item_id=in.${inFilter}&select=menu_item_id,is_available,price_override`,
+    {
+      headers: {
+        apikey: env.SUPABASE_SECRET_KEY,
+        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+      }
+    }
+  );
+
+  if (!branchMenuRes.ok) {
+    console.error("Branch menu lookup failed:", await branchMenuRes.text());
+    return Response.json({ error: "Database lookup failed." }, { status: 500 });
+  }
+  const branchMenuItems = await branchMenuRes.json();
+  const branchMenuMap = new Map(
+    (Array.isArray(branchMenuItems) ? branchMenuItems : []).map(row => [row.menu_item_id, row])
+  );
+
+  // 7. Ensure every requested item exists AND is currently available
   let subtotal = 0;
   const verifiedItems = [];
 
@@ -88,47 +192,25 @@ export async function onRequestPost(context) {
     if (!dbItem.is_available) {
       return Response.json({ error: `Sorry, "${dbItem.name}" is currently sold out.` }, { status: 400 });
     }
-    subtotal += dbItem.price * qty;
+    const override = branchMenuMap.get(id);
+    if (override?.is_available === false) {
+      return Response.json(
+        { error: `Sorry, "${dbItem.name}" is not available at ${branch.name}.` },
+        { status: 400 }
+      );
+    }
+    const unitPrice =
+      override && override.price_override != null ? override.price_override : dbItem.price;
+    subtotal += unitPrice * qty;
     verifiedItems.push({
       menu_item_id: dbItem.id,
       name: dbItem.name,
-      unit_price: dbItem.price,
+      unit_price: unitPrice,
       quantity: qty
     });
   }
 
-  // 6. Refuse the order while the store is closed (accepting_orders !== 'true')
-  const settingsRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/settings?key=eq.accepting_orders&select=value`,
-    {
-      headers: {
-        apikey: env.SUPABASE_SECRET_KEY,
-        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
-      }
-    }
-  );
-
-  if (!settingsRes.ok) {
-    const errText = await settingsRes.text();
-    console.error("Store settings lookup failed:", errText);
-    return Response.json({ error: "Could not verify store status." }, { status: 500 });
-  }
-
-  const settingsData = await settingsRes.json();
-  const settingsRow = Array.isArray(settingsData) ? settingsData[0] : settingsData;
-  const acceptingOrders =
-    settingsRow && settingsRow.value !== undefined && settingsRow.value !== null
-      ? String(settingsRow.value)
-      : "";
-
-  if (acceptingOrders !== "true") {
-    return Response.json(
-      { error: "Sorry, we are currently closed and not accepting orders right now." },
-      { status: 400 }
-    );
-  }
-
-  // 7. Insert parent row into `orders` and ask PostgREST for the created row back
+  // 8. Insert parent row into `orders` and ask PostgREST for the created row back
   const delivery_fee = 0; // Day 25 upgrades this to Haversine distance fee
   const discount = 0;     // Day 26 upgrades this to server-verified promo discount
   const tax = 0;
@@ -150,6 +232,7 @@ export async function onRequestPost(context) {
       order_type,
       address: order_type === "delivery" ? address : "",
       notes,
+      branch_id: branch.id,
       subtotal,
       delivery_fee,
       tax,
@@ -202,7 +285,9 @@ export async function onRequestPost(context) {
       ok: true,
       order_number: createdOrder.order_number,
       tracking_token: createdOrder.tracking_token,
-      total: createdOrder.total
+      total: createdOrder.total,
+      branch_id: branch.id,
+      branch_name: branch.name
     },
     { status: 201 }
   );

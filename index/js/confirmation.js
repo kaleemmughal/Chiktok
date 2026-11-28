@@ -39,6 +39,25 @@ function renderConfirmation({ orderNumber, token }) {
     ? `<a class="btn btn-primary" id="trackOrder" href="${trackHref}">Track My Order</a>`
     : "";
 
+  let branchName = "";
+  try {
+    const raw = localStorage.getItem(ORDER_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && saved.branch_name) {
+        if (!saved.order_number || String(saved.order_number) === String(orderNumber)) {
+          branchName = String(saved.branch_name).trim();
+        }
+      }
+    }
+  } catch (e) {
+    /* ignore storage errors */
+  }
+
+  const branchRow = branchName
+    ? `<div><span>Branch</span><strong>${escapeHTML(branchName)}</strong></div>`
+    : "";
+
   root.innerHTML = `
     <div class="confirm-card">
       <div class="confirm-icon">✓</div>
@@ -49,6 +68,7 @@ function renderConfirmation({ orderNumber, token }) {
         <div><span>Order No.</span><strong>#${safeOrderNumber}</strong></div>
         <div><span>Status</span><strong>Received</strong></div>
         <div><span>Payment</span><strong>On delivery</strong></div>
+        ${branchRow}
       </div>
 
       <div class="confirm-contact">

@@ -17,10 +17,23 @@ async function init() {
   bindDrawerEvents();
   bindMenuEvents();
 
-  const storeStatusPromise = loadStoreStatus();
-
   try {
-    menu = await loadMenu();
+    await initBranchContext();
+    applyStoreStatus();
+
+    BranchStore.onBranchChange(async (branch) => {
+      applyStoreStatus();
+      try {
+        menu = await getEffectiveMenu(branch ? branch.id : null);
+        renderMenu();
+        renderCartDrawer();
+      } catch (err) {
+        console.error("Failed to refresh menu for branch:", err);
+      }
+    });
+
+    const activeBranch = BranchStore.getActiveBranch();
+    menu = await getEffectiveMenu(activeBranch ? activeBranch.id : null);
     renderCategories();
     renderMenu();
     renderCartDrawer();
@@ -35,32 +48,24 @@ async function init() {
       </div>`;
   }
 
-  await storeStatusPromise;
+  }
+
+  // Branch status is evaluated inside applyStoreStatus() after initBranchContext()
 }
 
 /* ---------- Store open/closed status ---------- */
-async function loadStoreStatus() {
-  const client = window.supabaseClient;
-  if (!client) return;
+function applyStoreStatus() {
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  const globalAccepting =
+    window.BranchStore && typeof BranchStore.getGlobalAccepting === "function"
+      ? BranchStore.getGlobalAccepting()
+      : true;
 
-  try {
-    // Anonymous customers need SELECT permission on public.settings.
-    const { data, error } = await client
-      .from("settings")
-      .select("value")
-      .eq("key", "accepting_orders")
-      .maybeSingle();
-
-    if (error) throw error;
-    applyStoreStatus(data ? data.value : null);
-  } catch (err) {
-    console.warn("Could not read accepting_orders setting:", err);
-    // Fail open — /api/create-order still enforces the setting server-side.
-  }
-}
-
-function applyStoreStatus(value) {
-  storeIsClosed = String(value) === "false";
+  storeIsClosed =
+    !globalAccepting || (activeBranch !== null && activeBranch.accepting_orders === false);
 
   const banner = document.getElementById("storeClosedBanner");
   if (banner) banner.hidden = !storeIsClosed;
@@ -116,7 +121,8 @@ function renderMenu() {
 
 function cardHTML(item) {
   const qty = getCartQuantity(item.id);
-  const available = item.is_available !== false;
+  const available = item.effectiveAvailable !== false;
+  const price = item.effectivePrice != null ? item.effectivePrice : item.price;
   const category = getCategoryById(menu, item.category_id);
   const actions = !available
     ? '<button class="btn-add" disabled>Sold Out</button>'
@@ -127,15 +133,15 @@ function cardHTML(item) {
   return `
     <article class="card${available ? "" : " card--soldout"}" data-id="${item.id}">
       <div class="card-media">
-        <img src="${imgUrl(item.image_url)}" alt="${item.name}" loading="lazy"
+        <img src="${imgUrl(item.image_url)}" alt="${escapeHTML(item.name)}" loading="lazy"
              onerror="this.closest('.card-media').classList.add('no-img'); this.remove();" />
-        <span class="card-badge">${category ? category.name : ""}</span>
+        <span class="card-badge">${category ? escapeHTML(category.name) : ""}</span>
       </div>
       <div class="card-body">
-        <h3 class="card-title">${item.name}</h3>
-        <p class="card-desc">${item.description || ""}</p>
+        <h3 class="card-title">${escapeHTML(item.name)}</h3>
+        <p class="card-desc">${escapeHTML(item.description || "")}</p>
         <div class="card-foot">
-          <span class="card-price">${formatPrice(item.price)}</span>
+          <span class="card-price">${formatPrice(price)}</span>
           <div class="card-actions" data-card-actions="${item.id}">${actions}</div>
         </div>
       </div>
@@ -155,6 +161,10 @@ function refreshCardActions(id) {
   const container = document.querySelector(`[data-card-actions="${id}"]`);
   const item = getItemById(menu, id);
   if (!container || !item) return;
+  if (item.effectiveAvailable === false) {
+    container.innerHTML = '<button class="btn-add" disabled>Sold Out</button>';
+    return;
+  }
   const qty = getCartQuantity(id);
   container.innerHTML =
     qty > 0
@@ -227,6 +237,7 @@ function bindDrawerEvents() {
   document.getElementById("cartList").addEventListener("click", (e) => {
     const inc = e.target.closest("[data-inc]");
     const dec = e.target.closest("[data-dec]");
+    const rem = e.target.closest("[data-remove]");
     if (inc) {
       const id = inc.dataset.inc;
       setCartQuantity(id, getCartQuantity(id) + 1);
@@ -234,6 +245,10 @@ function bindDrawerEvents() {
     } else if (dec) {
       const id = dec.dataset.dec;
       setCartQuantity(id, getCartQuantity(id) - 1);
+      refreshCardActions(id);
+    } else if (rem) {
+      const id = rem.dataset.remove;
+      setCartQuantity(id, 0);
       refreshCardActions(id);
     } else {
       return;
@@ -267,14 +282,25 @@ function renderCartDrawer() {
   const fdEl = document.getElementById("freeDelivery");
   const countEl = document.getElementById("drawerCount");
 
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  const branchName = activeBranch ? String(activeBranch.name || "").trim() : "this branch";
+
   const lines = cart
     .map((entry) => {
       const item = getItemById(menu, entry.id);
       if (!item) return null;
+      const price = item.effectivePrice != null ? item.effectivePrice : item.price;
+      const qty = Number(entry.quantity) || 0;
+      const available = item.effectiveAvailable !== false;
       return {
         ...item,
-        quantity: Number(entry.quantity) || 0,
-        lineTotal: item.price * (Number(entry.quantity) || 0),
+        price,
+        available,
+        quantity: qty,
+        lineTotal: price * qty,
       };
     })
     .filter(Boolean);
@@ -299,18 +325,27 @@ function renderCartDrawer() {
   listEl.innerHTML = lines
     .map(
       (l) => `
-      <li class="cart-item" data-id="${l.id}">
-        <img src="${imgUrl(l.image_url, 120)}" alt="${l.name}" onerror="this.remove();" />
+      <li class="cart-item${l.available ? "" : " cart-item--unavailable"}" data-id="${l.id}">
+        <img src="${imgUrl(l.image_url, 120)}" alt="${escapeHTML(l.name)}" onerror="this.remove();" />
         <div class="cart-item-info">
-          <h4>${l.name}</h4>
+          <h4>${escapeHTML(l.name)}</h4>
           <span class="cart-item-price">${formatPrice(l.price)} each</span>
+          ${
+            l.available
+              ? ""
+              : `<span class="cart-item-unavailable">Not available at ${escapeHTML(branchName)}</span>`
+          }
         </div>
         <div class="cart-item-actions">
-          <div class="qty-stepper qty-stepper--sm">
-            <button class="qty-btn" data-dec="${l.id}" aria-label="Decrease quantity">−</button>
-            <span class="qty-value">${l.quantity}</span>
-            <button class="qty-btn" data-inc="${l.id}" aria-label="Increase quantity">+</button>
-          </div>
+          ${
+            l.available
+              ? `<div class="qty-stepper qty-stepper--sm">
+                  <button class="qty-btn" data-dec="${l.id}" aria-label="Decrease quantity">−</button>
+                  <span class="qty-value">${l.quantity}</span>
+                  <button class="qty-btn" data-inc="${l.id}" aria-label="Increase quantity">+</button>
+                </div>`
+              : `<button class="summary-remove-btn" type="button" data-remove="${l.id}">Remove</button>`
+          }
           <span class="cart-line-total">${formatPrice(l.lineTotal)}</span>
         </div>
       </li>`

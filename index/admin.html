@@ -132,6 +132,16 @@
             aria-controls="admin-panel-settings"
             tabindex="-1"
           >Store Settings</button>
+          <button
+            type="button"
+            class="admin-tab"
+            id="tab-branches"
+            data-admin-tab="branches"
+            role="tab"
+            aria-selected="false"
+            aria-controls="admin-panel-branches"
+            tabindex="-1"
+          >Branches &amp; Mode</button>
         </nav>
 
         <!-- Dashboard tab -->
@@ -172,7 +182,12 @@
                 <h2>Kitchen Orders</h2>
                 <p class="admin-orders-subtitle">Newest orders first · updates when you refresh</p>
               </div>
-              <button type="button" id="refresh-orders-btn" class="btn btn-ghost btn-sm">Refresh</button>
+              <div class="admin-orders-controls" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <select id="admin-branch-filter" class="admin-branch-filter" aria-label="Filter orders by branch" hidden>
+                  <option value="all">All branches</option>
+                </select>
+                <button type="button" id="refresh-orders-btn" class="btn btn-ghost btn-sm">Refresh</button>
+              </div>
             </div>
 
             <div class="order-filters" id="order-filters" role="group" aria-label="Filter orders">
@@ -217,7 +232,20 @@
           aria-labelledby="tab-menu"
           hidden
         >
-          <div class="admin-card">
+          <div class="admin-card menu-mode-bar" id="menu-mode-bar" hidden>
+            <div class="menu-mode-controls" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">
+              <div class="menu-mode-tabs" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="order-filter-pill is-active" id="menu-mode-master-btn" data-menu-mode="master">Master menu</button>
+                <button type="button" class="order-filter-pill" id="menu-mode-branch-btn" data-menu-mode="branch">Branch</button>
+              </div>
+              <div id="menu-branch-select-wrap" style="display:flex;align-items:center;gap:8px;" hidden>
+                <label for="menu-branch-select" style="font-size:0.85rem;font-weight:600;">Branch:</label>
+                <select id="menu-branch-select" aria-label="Select branch for menu overrides"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="admin-card" id="add-dish-card">
             <div class="admin-card-header">
               <div class="admin-card-heading">
                 <h2>Add New Dish</h2>
@@ -314,13 +342,13 @@
           aria-labelledby="tab-settings"
           hidden
         >
-          <div class="admin-card store-master-card">
+          <div class="admin-card store-master-card" id="store-master-card">
             <div class="store-master-info">
               <span class="store-master-icon" aria-hidden="true">🛎️</span>
               <div>
-                <h2>Accepting Orders</h2>
+                <h2>Pause all branches (master switch)</h2>
                 <p id="accepting-orders-help">
-                  Switch this off to stop new orders. Customers will see the store as closed.
+                  Switch this off to stop new orders across all branches. Customers will see the store as closed.
                 </p>
               </div>
             </div>
@@ -379,6 +407,74 @@
                 <button type="submit" class="btn btn-primary" id="save-store-settings-btn">Save Settings</button>
               </div>
             </form>
+          </div>
+        </div>
+
+        <!-- Branches & Mode tab -->
+        <div
+          class="admin-tab-panel"
+          id="admin-panel-branches"
+          data-admin-panel="branches"
+          role="tabpanel"
+          aria-labelledby="tab-branches"
+          hidden
+        >
+          <!-- Admin-only: Branch mode & Default branch -->
+          <div class="admin-card" id="branches-mode-card" hidden>
+            <div class="admin-card-header">
+              <div class="admin-card-heading">
+                <h2>Branch Mode &amp; Default Branch</h2>
+                <p class="admin-section-subtitle">Switch between single-branch and multi-branch storefront mode.</p>
+              </div>
+            </div>
+
+            <div class="admin-form-grid">
+              <div class="field">
+                <label for="setting-branch-mode">Storefront Mode</label>
+                <select id="setting-branch-mode" name="branch_mode">
+                  <option value="single">Single branch</option>
+                  <option value="multi">Multi branch</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="setting-default-branch">Default Branch (active only)</label>
+                <select id="setting-default-branch" name="default_branch_id">
+                  <option value="">Loading branches…</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="branch-mode-warning" class="form-error" role="status" hidden></div>
+
+            <div class="admin-form-actions" style="margin-top:12px;">
+              <button type="button" class="btn btn-primary" id="save-branch-mode-btn">Save Mode Settings</button>
+            </div>
+          </div>
+
+          <!-- Admin-only: Add New Branch -->
+          <div class="admin-card" id="add-branch-card" hidden>
+            <div class="admin-card-header">
+              <div class="admin-card-heading">
+                <h2>Add New Branch</h2>
+                <p class="admin-section-subtitle">Create a new branch location.</p>
+              </div>
+            </div>
+            <form id="add-branch-form" novalidate></form>
+          </div>
+
+          <!-- Branches list (Admin: all branches full edit; Manager: own branch limited controls) -->
+          <div class="admin-card">
+            <div class="admin-card-header">
+              <div class="admin-card-heading">
+                <h2 id="branches-list-title">Branches</h2>
+                <p class="admin-section-subtitle" id="branches-list-subtitle">Manage branch details, hours, and ordering status.</p>
+              </div>
+              <button type="button" id="refresh-branches-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+            </div>
+            <div id="admin-branches-list" class="menu-manager-list" aria-live="polite" aria-busy="false">
+              <p class="text-muted">Loading branches…</p>
+            </div>
           </div>
         </div>
       </section>
