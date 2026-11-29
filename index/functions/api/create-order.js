@@ -1,5 +1,6 @@
 // File: functions/api/create-order.js (Day 10 — Validate & Price)
 const PK_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -34,6 +35,9 @@ export async function onRequestPost(context) {
   if (order_type === "delivery" && address.length < 5) {
     return Response.json({ error: "Delivery address is required for delivery orders." }, { status: 400 });
   }
+  if (address.length > 300) {
+    return Response.json({ error: "Address is too long (max 300 characters)." }, { status: 400 });
+  }
 
   // 3. Validate cart items array & merge duplicate item IDs
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 30) {
@@ -55,6 +59,74 @@ export async function onRequestPost(context) {
       return Response.json({ error: `Total quantity for item #${id} cannot exceed 20.` }, { status: 400 });
     }
     qtyById.set(id, mergedQty);
+  }
+
+  // 3b. Resolve optional authenticated user from Authorization header
+  const authHeader = request.headers.get("Authorization");
+  let userId = null;
+
+  if (authHeader !== null) {
+    const match = authHeader.trim().match(/^Bearer\s+(\S+)$/i);
+    const token = match ? match[1] : "";
+    if (!match || token.length > 4096) {
+      return Response.json(
+        { error: "Invalid login session.", code: "invalid_session" },
+        { status: 401 }
+      );
+    }
+
+    let authRes;
+    try {
+      authRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+        headers: {
+          apikey: env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${token}`
+        },
+        signal: AbortSignal.timeout(5000)
+      });
+    } catch (err) {
+      console.error("Supabase Auth verification failed:", err?.message || err);
+      return Response.json(
+        { error: "We could not verify your login right now. Please try again.", code: "auth_unavailable" },
+        { status: 503 }
+      );
+    }
+
+    if (authRes.status === 401 || authRes.status === 403) {
+      return Response.json(
+        { error: "Your login session has expired. Please log in again.", code: "invalid_session" },
+        { status: 401 }
+      );
+    }
+
+    if (!authRes.ok) {
+      console.error("Supabase Auth verification returned error status:", authRes.status);
+      return Response.json(
+        { error: "We could not verify your login right now. Please try again.", code: "auth_unavailable" },
+        { status: 503 }
+      );
+    }
+
+    let user;
+    try {
+      user = await authRes.json();
+    } catch (err) {
+      console.error("Supabase Auth verification returned invalid JSON:", err?.message || err);
+      return Response.json(
+        { error: "We could not verify your login right now. Please try again.", code: "auth_unavailable" },
+        { status: 503 }
+      );
+    }
+
+    if (typeof user?.id !== "string" || !UUID_REGEX.test(user.id)) {
+      console.error("Supabase Auth verification returned invalid user id");
+      return Response.json(
+        { error: "We could not verify your login right now. Please try again.", code: "auth_unavailable" },
+        { status: 503 }
+      );
+    }
+
+    userId = user.id;
   }
 
   // 4. Fetch store settings (accepting_orders, branch_mode, default_branch_id)
@@ -227,6 +299,7 @@ export async function onRequestPost(context) {
     method: "POST",
     headers: supaHeaders,
     body: JSON.stringify({
+      user_id: userId,
       customer_name,
       phone: rawPhone,
       order_type,

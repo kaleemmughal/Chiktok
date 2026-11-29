@@ -407,17 +407,67 @@ async function placeOrder() {
 
   let redirecting = false;
 
-  try {
-    const res = await fetch("/api/create-order", {
+  const sendOrder = async (authToken) => {
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    const response = await fetch("/api/create-order", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers,
       body: JSON.stringify(payload),
     });
+    const body = await readJson(response);
+    return { res: response, data: body };
+  };
 
-    const data = await readJson(res);
+  try {
+    let token = null;
+    if (window.supabaseClient) {
+      const { data: sessionData } = await window.supabaseClient.auth.getSession();
+      token = sessionData?.session?.access_token || null;
+    }
+
+    let { res, data } = await sendOrder(token);
+
+    if (res.status === 401 && data?.code === "invalid_session" && window.supabaseClient) {
+      let refreshedSession = null;
+      try {
+        const { data: refreshData, error: refreshError } =
+          await window.supabaseClient.auth.refreshSession();
+        if (!refreshError) {
+          refreshedSession = refreshData?.session || null;
+        }
+      } catch (e) {
+        refreshedSession = null;
+      }
+
+      if (refreshedSession?.access_token) {
+        ({ res, data } = await sendOrder(refreshedSession.access_token));
+      }
+
+      if (!refreshedSession?.access_token || res.status === 401) {
+        try {
+          await window.supabaseClient.auth.signOut();
+        } catch (e) {
+          /* ignore signOut errors */
+        }
+        showFormError(
+          "Your login session expired and you were signed out. Press Place Order again to order as a guest, or log in again."
+        );
+        return;
+      }
+    }
+
+    if (res.status === 503 && data?.code === "auth_unavailable") {
+      showFormError(
+        data.error || "We could not verify your login right now. Please try again."
+      );
+      return;
+    }
 
     if (!res.ok) {
       const message =
