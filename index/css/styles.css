@@ -2732,3 +2732,367 @@ a.order-phone:hover {
     padding-right: 16px;
   }
 }
+
+/* ============================================================
+   My Orders & Saved Addresses (my-orders.html)
+   All classes prefixed with .myo- to avoid admin style clashes
+   ============================================================ */
+
+.myo-page {
+  padding: 36px 0 64px;
+}
+
+.myo-banner {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.myo-banner--notice {
+  background: var(--accent-soft);
+  border: 1px solid #f0d799;
+  color: #6b4c00;
+}
+
+.myo-banner--error {
+  background: #fdecec;
+  border: 1px solid #f5c6c6;
+  color: var(--danger);
+}
+
+.myo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.myo-section-head {
+  margin-bottom: 14px;
+}
+
+.myo-section-head h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.myo-loading {
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  padding: 16px 0;
+}
+
+.myo-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.myo-empty {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 40px 24px;
+}
+
+.myo-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.myo-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.myo-card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.myo-order-number {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.myo-order-date {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.myo-status {
+  display: inline-block;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.myo-status--received {
+  background: #eef2ff;
+  color: #3730a3;
+}
+
+.myo-status--accepted {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.myo-status--preparing {
+  background: var(--accent-soft);
+  color: #8a5a00;
+}
+
+.myo-status--out-for-delivery {
+  background: #fff1e6;
+  color: #b45309;
+}
+
+.myo-status--delivered {
+  background: #e6f4ea;
+  color: var(--success);
+}
+
+.myo-status--rejected {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.myo-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.myo-meta-pill,
+.myo-branch-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.myo-branch-badge--unavailable {
+  background: #f3efeb;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.myo-items-list {
+  list-style: none;
+  margin: 14px 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.myo-item-row {
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.myo-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.myo-total-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.myo-total-label {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.myo-total-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.myo-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.myo-btn-sm {
+  padding: 8px 14px;
+  font-size: 0.85rem;
+}
+
+.myo-reorder-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.myo-price-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.myo-load-more-wrap {
+  margin-top: 18px;
+  text-align: center;
+}
+
+/* Saved Addresses */
+.myo-addresses-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.myo-address-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.myo-address-empty {
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.myo-address-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.myo-address-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.myo-address-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.myo-address-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.myo-address-city {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.myo-address-text {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.myo-address-delete {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #f5c6c6;
+  background: #fdecec;
+  color: var(--danger);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.myo-address-delete:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+.myo-address-form {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.myo-address-form h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 860px) {
+  .myo-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .myo-reorder-wrap {
+    align-items: flex-start;
+  }
+}
+
+/* Saved address picker on checkout.html */
+#savedAddressWrap {
+  margin-bottom: 12px;
+}
+
+#savedAddressWrap label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+#savedAddressSelect {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.92rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#savedAddressSelect:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(217, 37, 37, 0.12);
+}

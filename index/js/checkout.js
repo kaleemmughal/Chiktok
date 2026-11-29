@@ -13,6 +13,7 @@ let total = 0;
 let isSubmitting = false;
 let isStoreClosed = false;
 let hasUnavailableItems = false;
+let savedAddresses = [];
 
 const form = document.getElementById("checkoutForm");
 
@@ -27,6 +28,7 @@ async function init() {
     BranchStore.onBranchChange(async (branch) => {
       applyStoreStatus();
       renderBranchInfo();
+      if (savedAddresses.length > 0) renderSavedAddressOptions();
       if (getCartCount() === 0) return;
       try {
         menu = await getEffectiveMenu(branch ? branch.id : null);
@@ -95,10 +97,121 @@ async function prefillFromProfile() {
     // Only fill empty fields — never overwrite what the customer already typed.
     if (nameInput && !nameInput.value.trim() && name) nameInput.value = name;
     if (phoneInput && !phoneInput.value.trim() && phone) phoneInput.value = phone;
+
+    await loadSavedAddresses();
   } catch (err) {
     // Prefill is a convenience only; checkout must keep working for guests.
     console.warn("Could not prefill checkout from profile:", err);
   }
+}
+
+async function loadSavedAddresses() {
+  const wrap = document.getElementById("savedAddressWrap");
+  const select = document.getElementById("savedAddressSelect");
+  if (!wrap || !select || !window.supabaseClient) return;
+
+  try {
+    const { data, error } = await supabaseClient
+      .from("addresses")
+      .select("id, label, city, address")
+      .order("created_at", { ascending: false });
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      savedAddresses = [];
+      wrap.hidden = true;
+      return;
+    }
+
+    savedAddresses = data;
+    renderSavedAddressOptions();
+    updateSavedAddressVisibility();
+
+    if (!select.dataset.bound) {
+      select.dataset.bound = "1";
+      select.addEventListener("change", () => {
+        const chosenId = select.value;
+        if (!chosenId) return;
+
+        const chosen = savedAddresses.find((a) => String(a.id) === chosenId);
+        if (!chosen) return;
+
+        const addressEl = document.getElementById("address");
+        if (!addressEl) return;
+
+        const nextText = String(chosen.address || "");
+        const currentText = addressEl.value.trim();
+        if (currentText && currentText !== nextText.trim()) {
+          if (!window.confirm("Replace your current delivery address with this saved address?")) {
+            select.value = "";
+            return;
+          }
+        }
+
+        addressEl.value = nextText;
+        clearFieldError("address");
+        hideFormError();
+      });
+    }
+  } catch (err) {
+    savedAddresses = [];
+    wrap.hidden = true;
+    console.warn("Could not load saved addresses:", err);
+  }
+}
+
+function renderSavedAddressOptions() {
+  const select = document.getElementById("savedAddressSelect");
+  if (!select) return;
+
+  const activeCity = (
+    (window.BranchStore &&
+      typeof BranchStore.getActiveBranch === "function" &&
+      BranchStore.getActiveBranch()?.city) ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+
+  const sorted = savedAddresses
+    .map((addr, idx) => {
+      const addrCity = String(addr.city || "").trim().toLowerCase();
+      const matchesCity = Boolean(activeCity && addrCity && addrCity === activeCity);
+      return { addr, idx, matchesCity };
+    })
+    .sort((a, b) => {
+      if (a.matchesCity !== b.matchesCity) return a.matchesCity ? -1 : 1;
+      return a.idx - b.idx;
+    });
+
+  const previousValue = select.value;
+  select.textContent = "";
+
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a saved address...";
+  select.appendChild(placeholder);
+
+  sorted.forEach(({ addr, matchesCity }) => {
+    const opt = document.createElement("option");
+    opt.value = String(addr.id);
+    const label = String(addr.label || "Address").trim();
+    const snippet = String(addr.address || "").slice(0, 40);
+    const suffix = matchesCity ? " (this branch's city)" : "";
+    opt.textContent = `${label}: ${snippet}${suffix}`;
+    select.appendChild(opt);
+  });
+
+  if (previousValue && sorted.some(({ addr }) => String(addr.id) === previousValue)) {
+    select.value = previousValue;
+  } else {
+    select.value = "";
+  }
+}
+
+function updateSavedAddressVisibility() {
+  const wrap = document.getElementById("savedAddressWrap");
+  if (!wrap) return;
+  wrap.hidden = orderType !== "delivery" || savedAddresses.length === 0;
 }
 
 /* ---------- Store open/closed status ---------- */
@@ -282,6 +395,7 @@ function bindOrderType() {
       orderType = radio.value;
       document.getElementById("addressField").style.display =
         orderType === "delivery" ? "" : "none";
+      updateSavedAddressVisibility();
       computeTotals();
       renderBranchInfo();
       renderSummary();

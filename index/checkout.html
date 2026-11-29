@@ -74,6 +74,10 @@
               </div>
 
               <div class="field" data-field="address" id="addressField">
+                <div id="savedAddressWrap" hidden>
+                  <label for="savedAddressSelect">Saved addresses</label>
+                  <select id="savedAddressSelect"></select>
+                </div>
                 <label for="address">Delivery Address</label>
                 <textarea id="address" name="address" rows="3" placeholder="House, street, area, city" autocomplete="street-address"></textarea>
                 <span class="error" data-error="address"></span>
