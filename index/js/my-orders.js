@@ -477,7 +477,7 @@
     try {
       const { data, error } = await supabaseClient
         .from("addresses")
-        .select("id, label, city, address")
+        .select("id, label, city, address, lat, lng")
         .order("created_at", { ascending: false });
 
       if (error) throw error;
@@ -526,6 +526,24 @@
       cityEl.className = "myo-address-city";
       cityEl.textContent = String(addr.city);
       top.appendChild(cityEl);
+    }
+
+    const hasPin =
+      addr.lat !== null &&
+      addr.lat !== undefined &&
+      addr.lat !== "" &&
+      addr.lng !== null &&
+      addr.lng !== undefined &&
+      addr.lng !== "" &&
+      Number.isFinite(Number(addr.lat)) &&
+      Number.isFinite(Number(addr.lng));
+    if (hasPin) {
+      const pinEl = document.createElement("span");
+      pinEl.className = "myo-address-pin";
+      pinEl.textContent = "📍";
+      pinEl.title = "Map pin saved";
+      pinEl.setAttribute("aria-label", "Map pin saved");
+      top.appendChild(pinEl);
     }
 
     const textEl = document.createElement("p");

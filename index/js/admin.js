@@ -552,6 +552,29 @@
         if (address) {
           customer.appendChild(makeElement("p", "order-address", address));
         }
+        const lat =
+          safeOrder.lat === null || safeOrder.lat === undefined || safeOrder.lat === ""
+            ? NaN
+            : Number(safeOrder.lat);
+        const lng =
+          safeOrder.lng === null || safeOrder.lng === undefined || safeOrder.lng === ""
+            ? NaN
+            : Number(safeOrder.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          const mapLink = document.createElement("a");
+          mapLink.className = "order-map-link";
+          mapLink.href =
+            "https://www.google.com/maps/dir/?api=1&destination=" +
+            lat.toFixed(6) +
+            "," +
+            lng.toFixed(6);
+          mapLink.target = "_blank";
+          mapLink.rel = "noopener noreferrer";
+          mapLink.textContent = "Navigate to Customer Pin";
+          customer.appendChild(mapLink);
+        } else {
+          customer.appendChild(makeElement("span", "text-muted", "No map pin saved"));
+        }
       }
 
       const notes = String(safeOrder.notes || "").trim();
@@ -2961,6 +2984,11 @@
         "availability-label" + (branch.is_active !== false ? "" : " is-sold-out"),
         branch.is_active !== false ? "Active" : "Inactive"
       );
+      if (branch.is_active !== false && (branch.lat == null || branch.lng == null)) {
+        title.appendChild(
+          makeElement("span", "availability-label is-sold-out", "No map coordinates")
+        );
+      }
       header.append(title, statusBadge);
 
       const formEl = document.createElement("form");
@@ -3044,6 +3072,11 @@
       title.className = "menu-item-editor-title";
       title.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
       title.appendChild(makeElement("strong", "", branch.name || ""));
+      if (branch.is_active !== false && (branch.lat == null || branch.lng == null)) {
+        title.appendChild(
+          makeElement("span", "availability-label is-sold-out", "No map coordinates")
+        );
+      }
       header.appendChild(title);
 
       const formEl = document.createElement("form");

@@ -31,6 +31,12 @@ const CONFIG = {
   hours: "Mon–Sun · 12:00 PM – 12:00 AM",
   prepTime: "25–35 min",
   deliveryTime: "40–50 min",
+
+  // Delivery map defaults
+  mapDefaultCenter: [33.5651, 73.0169], // fallback only (Rawalpindi). Edit per client.
+  mapDefaultZoom: 13,
+  mapTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  mapAttribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
 };
 
 /* ---------- Supabase Client ---------- */

@@ -33,7 +33,7 @@
         client
           .from("branches")
           .select(
-            "id, name, slug, city, address, phone, open_time, close_time, is_active, accepting_orders, sort_order"
+            "id, name, slug, city, address, phone, open_time, close_time, is_active, accepting_orders, sort_order, lat, lng"
           )
           .eq("is_active", true)
           .order("city", { ascending: true })

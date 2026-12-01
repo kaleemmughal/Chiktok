@@ -14,6 +14,13 @@ let isSubmitting = false;
 let isStoreClosed = false;
 let hasUnavailableItems = false;
 let savedAddresses = [];
+let isSignedInCustomer = false;
+let deliveryPin = null; // { lat, lng } or null
+let deliveryMap = null;
+let customerMarker = null;
+let branchMarker = null;
+let mapInitialized = false;
+let mapResizeBound = false;
 
 const form = document.getElementById("checkoutForm");
 
@@ -29,6 +36,15 @@ async function init() {
     BranchStore.onBranchChange(async (branch) => {
       applyStoreStatus();
       renderBranchInfo();
+      updateBranchMarker(branch);
+      if (deliveryMap && !deliveryPin) {
+        const coords = getBranchCoords(branch);
+        if (coords) {
+          deliveryMap.setView(coords, 15);
+        } else {
+          deliveryMap.setView(CONFIG.mapDefaultCenter, CONFIG.mapDefaultZoom);
+        }
+      }
       if (savedAddresses.length > 0) renderSavedAddressOptions();
       if (getCartCount() === 0) return;
       try {
@@ -58,6 +74,7 @@ async function init() {
     bindOrderType();
     bindSummaryEvents();
     bindForm();
+    initDeliveryMap();
     prefillFromProfile();
   } catch (err) {
     console.error(err);
@@ -99,7 +116,14 @@ async function prefillFromProfile() {
 
   try {
     const ctx = await auth.getSignedInProfile();
-    if (!ctx) return;
+    if (!ctx) {
+      isSignedInCustomer = false;
+      updateSaveAddressVisibility();
+      return;
+    }
+
+    isSignedInCustomer = true;
+    updateSaveAddressVisibility();
 
     const profile = ctx.profile || {};
     const meta = (ctx.user && ctx.user.user_metadata) || {};
@@ -128,7 +152,7 @@ async function loadSavedAddresses() {
   try {
     const { data, error } = await supabaseClient
       .from("addresses")
-      .select("id, label, city, address")
+      .select("id, label, city, address, lat, lng")
       .order("created_at", { ascending: false });
 
     if (error || !Array.isArray(data) || data.length === 0) {
@@ -165,6 +189,15 @@ async function loadSavedAddresses() {
         addressEl.value = nextText;
         clearFieldError("address");
         hideFormError();
+
+        const addrLat = toFiniteCoord(chosen.lat);
+        const addrLng = toFiniteCoord(chosen.lng);
+        if (addrLat !== null && addrLng !== null) {
+          setCustomerPin(addrLat, addrLng);
+          if (deliveryMap) {
+            deliveryMap.setView([roundCoord(addrLat), roundCoord(addrLng)], 16);
+          }
+        }
       });
     }
   } catch (err) {
@@ -227,6 +260,12 @@ function updateSavedAddressVisibility() {
   const wrap = document.getElementById("savedAddressWrap");
   if (!wrap) return;
   wrap.hidden = orderType !== "delivery" || savedAddresses.length === 0;
+}
+
+function updateSaveAddressVisibility() {
+  const wrap = document.getElementById("saveAddressWrap");
+  if (!wrap) return;
+  wrap.hidden = !isSignedInCustomer || orderType !== "delivery";
 }
 
 /* ---------- Store open/closed status ---------- */
@@ -411,12 +450,210 @@ function bindOrderType() {
       document.getElementById("addressField").style.display =
         orderType === "delivery" ? "" : "none";
       updateSavedAddressVisibility();
+      updateSaveAddressVisibility();
       computeTotals();
       renderBranchInfo();
       renderSummary();
       clearFieldError("address");
+      if (orderType === "delivery") {
+        if (!mapInitialized) {
+          initDeliveryMap();
+        } else if (deliveryMap) {
+          setTimeout(() => {
+            if (deliveryMap) deliveryMap.invalidateSize();
+          }, 50);
+        }
+      }
     });
   });
+}
+
+/* ---------- Delivery map & location pin ---------- */
+function toFiniteCoord(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function roundCoord(n) {
+  return Math.round(n * 1e6) / 1e6;
+}
+
+function getBranchCoords(branch) {
+  if (!branch) return null;
+  const lat = toFiniteCoord(branch.lat);
+  const lng = toFiniteCoord(branch.lng);
+  return lat !== null && lng !== null ? [lat, lng] : null;
+}
+
+function setPinStatus(message, isError = false) {
+  const el = document.getElementById("pinStatus");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("is-error", Boolean(isError));
+}
+
+function updateBranchMarker(branch) {
+  if (!deliveryMap || typeof window.L === "undefined") return;
+  if (branchMarker) {
+    branchMarker.remove();
+    branchMarker = null;
+  }
+  const coords = getBranchCoords(branch);
+  if (!coords) return;
+
+  const icon = L.divIcon({
+    className: "branch-icon",
+    html: "🍴",
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+  });
+  branchMarker = L.marker(coords, { icon }).addTo(deliveryMap);
+  const tooltipEl = document.createElement("span");
+  tooltipEl.textContent = String(branch.name || "Restaurant");
+  branchMarker.bindTooltip(tooltipEl);
+}
+
+function setCustomerPin(lat, lng, statusOverride) {
+  const rLat = roundCoord(lat);
+  const rLng = roundCoord(lng);
+  deliveryPin = { lat: rLat, lng: rLng };
+
+  if (deliveryMap && typeof window.L !== "undefined") {
+    if (customerMarker) {
+      customerMarker.setLatLng([rLat, rLng]);
+    } else {
+      const pinIcon = L.divIcon({
+        className: "pin-icon",
+        html: "📍",
+        iconSize: [32, 32],
+        iconAnchor: [16, 32],
+      });
+      customerMarker = L.marker([rLat, rLng], {
+        draggable: true,
+        icon: pinIcon,
+      }).addTo(deliveryMap);
+      customerMarker.on("dragend", () => {
+        const pos = customerMarker.getLatLng();
+        setCustomerPin(pos.lat, pos.lng);
+      });
+    }
+  }
+
+  setPinStatus(statusOverride || "Pin set. Drag it to adjust.", false);
+  hideFormError();
+}
+
+function bindUseMyLocationButton() {
+  const btn = document.getElementById("useMyLocationBtn");
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+
+  btn.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      setPinStatus("Your browser does not support location.", true);
+      return;
+    }
+
+    btn.disabled = true;
+    setPinStatus("Finding your location...", false);
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        btn.disabled = false;
+        const { latitude, longitude, accuracy } = position.coords;
+        const lat = toFiniteCoord(latitude);
+        const lng = toFiniteCoord(longitude);
+        if (lat === null || lng === null) {
+          setPinStatus("Your location is unavailable. Tap the map to set your pin.", true);
+          return;
+        }
+
+        const baseMsg = deliveryMap ? "Pin set. Drag it to adjust." : "Location saved.";
+        const accuracyNote =
+          Number.isFinite(accuracy) && accuracy > 200
+            ? ` Location accuracy is about ${Math.round(accuracy)} m. Please drag the pin to your exact gate.`
+            : "";
+        setCustomerPin(lat, lng, baseMsg + accuracyNote);
+
+        if (deliveryMap) {
+          deliveryMap.setView([roundCoord(lat), roundCoord(lng)], 17);
+        }
+      },
+      (err) => {
+        btn.disabled = false;
+        const code = err && err.code;
+        let msg = "Your location is unavailable. Tap the map to set your pin.";
+        if (code === 1) {
+          msg =
+            "Location permission was denied. Please allow location access or tap the map instead.";
+        } else if (code === 3) {
+          msg = "Finding your location timed out. Tap the map to set your pin.";
+        }
+        setPinStatus(msg, true);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  });
+}
+
+function initDeliveryMap() {
+  if (mapInitialized) return;
+  if (orderType !== "delivery") return;
+
+  const mapEl = document.getElementById("deliveryMap");
+  if (!mapEl) return;
+
+  bindUseMyLocationButton();
+
+  if (typeof window.L === "undefined") {
+    mapInitialized = true;
+    const wrap = mapEl.closest(".delivery-map-wrap");
+    if (wrap) wrap.hidden = true;
+    mapEl.hidden = true;
+    setPinStatus("Map could not load. Use My Current Location, or choose Pickup.", true);
+    return;
+  }
+
+  mapInitialized = true;
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  const branchCoords = getBranchCoords(activeBranch);
+  const center = branchCoords || CONFIG.mapDefaultCenter;
+  const zoom = branchCoords ? 15 : CONFIG.mapDefaultZoom;
+
+  deliveryMap = L.map("deliveryMap", { scrollWheelZoom: false }).setView(center, zoom);
+  L.tileLayer(CONFIG.mapTileUrl, {
+    maxZoom: 19,
+    attribution: CONFIG.mapAttribution,
+  }).addTo(deliveryMap);
+
+  updateBranchMarker(activeBranch);
+
+  if (!deliveryPin) {
+    setPinStatus("Tap the map to drop a pin on your gate, or use My Current Location.", false);
+  }
+
+  deliveryMap.on("click", (e) => {
+    setCustomerPin(e.latlng.lat, e.latlng.lng);
+  });
+
+  setTimeout(() => {
+    if (deliveryMap) deliveryMap.invalidateSize();
+  }, 50);
+
+  if (!mapResizeBound) {
+    mapResizeBound = true;
+    const refreshSize = () => {
+      if (deliveryMap && orderType === "delivery") {
+        deliveryMap.invalidateSize();
+      }
+    };
+    window.addEventListener("resize", refreshSize);
+    window.addEventListener("orientationchange", refreshSize);
+  }
 }
 
 /* ---------- Form & validation ---------- */
@@ -487,6 +724,13 @@ function validate() {
     clearFieldError("address");
   }
 
+  if (orderType === "delivery" && !deliveryPin) {
+    setPinStatus("Please set your delivery location on the map.", true);
+    const mapBlock = document.getElementById("deliveryMapBlock");
+    if (mapBlock) mapBlock.scrollIntoView({ behavior: "smooth", block: "center" });
+    valid = false;
+  }
+
   return valid;
 }
 
@@ -532,6 +776,9 @@ async function placeOrder() {
     branch_id: activeBranch ? activeBranch.id : undefined,
     // Cart contains ids + quantities only; the server re-prices everything.
     items: lines.map((l) => ({ id: Number(l.id), qty: Number(l.quantity) })),
+    ...(orderType === "delivery" && deliveryPin
+      ? { lat: deliveryPin.lat, lng: deliveryPin.lng }
+      : {}),
   };
 
   let redirecting = false;
@@ -633,6 +880,8 @@ async function placeOrder() {
       /* storage unavailable — ignore */
     }
 
+    await maybeSaveCheckoutAddress(activeBranch, payload.address);
+
     redirecting = true;
     window.location.href =
       `confirmation.html?order=${encodeURIComponent(orderNumber)}` +
@@ -649,6 +898,50 @@ async function placeOrder() {
       btn.innerHTML = originalLabel;
       updatePlaceOrderButton();
     }
+  }
+}
+
+async function maybeSaveCheckoutAddress(activeBranch, addressText) {
+  const checkEl = document.getElementById("saveAddressCheck");
+  if (
+    orderType !== "delivery" ||
+    !isSignedInCustomer ||
+    !checkEl?.checked ||
+    !deliveryPin ||
+    !window.supabaseClient
+  ) {
+    return;
+  }
+
+  const trimmed = String(addressText || "").trim();
+  if (!trimmed) return;
+
+  const normalized = trimmed.toLowerCase();
+  const alreadyExists = savedAddresses.some(
+    (a) => String(a.address || "").trim().toLowerCase() === normalized
+  );
+  if (alreadyExists) return;
+
+  const labelEl = document.getElementById("saveAddressLabel");
+  const label = String(labelEl?.value || "").trim() || "Home";
+
+  let timeoutId;
+  try {
+    const insertPromise = supabaseClient.from("addresses").insert({
+      label,
+      city: activeBranch?.city || null,
+      address: trimmed,
+      lat: deliveryPin.lat,
+      lng: deliveryPin.lng,
+    });
+    const timeoutPromise = new Promise((resolve) => {
+      timeoutId = setTimeout(resolve, 2500);
+    });
+    await Promise.race([insertPromise, timeoutPromise]);
+  } catch (e) {
+    // Ignore all errors silently so order confirmation is never blocked or delayed
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 

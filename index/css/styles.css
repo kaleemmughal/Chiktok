@@ -3116,3 +3116,11 @@ a.order-phone:hover {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(217, 37, 37, 0.12);
 }
+
+/* Delivery location map on checkout.html */
+.delivery-map-wrap { position: relative; z-index: 0; isolation: isolate; border-radius: 12px; overflow: hidden; }
+#deliveryMap { height: 280px; width: 100%; }
+.pin-status { font-size: 0.85rem; color: var(--text-muted); margin: 8px 0 12px; }
+.pin-status.is-error { color: #c62828; }
+.pin-icon, .branch-icon { background: none; border: none; font-size: 28px; line-height: 1; text-align: center; }
+.order-map-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 600; text-decoration: none; background: var(--surface-2); }

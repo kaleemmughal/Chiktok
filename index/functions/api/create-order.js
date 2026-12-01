@@ -2,6 +2,15 @@
 const PK_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function parseCoord(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null; // null, undefined, "", booleans, arrays, objects are all rejected
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -37,6 +46,30 @@ export async function onRequestPost(context) {
   }
   if (address.length > 300) {
     return Response.json({ error: "Address is too long (max 300 characters)." }, { status: 400 });
+  }
+
+  let lat = null;
+  let lng = null;
+  if (order_type === "delivery") {
+    const parsedLat = parseCoord(body.lat);
+    const parsedLng = parseCoord(body.lng);
+    if (parsedLat === null || parsedLng === null) {
+      return Response.json({ error: "Please set your delivery location on the map." }, { status: 400 });
+    }
+    if (
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLng < -180 ||
+      parsedLng > 180 ||
+      (parsedLat === 0 && parsedLng === 0)
+    ) {
+      return Response.json(
+        { error: "Your delivery location is not valid. Please move the pin and try again." },
+        { status: 400 }
+      );
+    }
+    lat = Math.round(parsedLat * 1e6) / 1e6;
+    lng = Math.round(parsedLng * 1e6) / 1e6;
   }
 
   // 3. Validate cart items array & merge duplicate item IDs
@@ -304,6 +337,8 @@ export async function onRequestPost(context) {
       phone: rawPhone,
       order_type,
       address: order_type === "delivery" ? address : "",
+      lat,
+      lng,
       notes,
       branch_id: branch.id,
       subtotal,
