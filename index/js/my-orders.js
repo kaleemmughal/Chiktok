@@ -152,8 +152,10 @@
         }
       }
 
+      const availability = await loadItemAvailability(rows);
+
       rows.forEach((order) => {
-        listEl.appendChild(buildOrderCard(order));
+        listEl.appendChild(buildOrderCard(order, availability));
       });
 
       ordersOffset += rows.length;
@@ -213,7 +215,39 @@
     });
   }
 
-  function buildOrderCard(order) {
+  async function loadItemAvailability(orders) {
+    const ids = new Set();
+    orders.forEach((order) => {
+      const items = Array.isArray(order.order_items) ? order.order_items : [];
+      items.forEach((item) => {
+        if (item && item.menu_item_id != null) {
+          ids.add(item.menu_item_id);
+        }
+      });
+    });
+
+    if (ids.size === 0 || !window.supabaseClient) return new Map();
+
+    try {
+      const { data, error } = await supabaseClient
+        .from("menu_items")
+        .select("id, is_available")
+        .in("id", Array.from(ids));
+
+      if (error) throw error;
+
+      const map = new Map();
+      (data || []).forEach((row) => {
+        map.set(String(row.id), row.is_available !== false);
+      });
+      return map;
+    } catch (err) {
+      console.warn("Could not load menu item availability:", err);
+      return new Map();
+    }
+  }
+
+  function buildOrderCard(order, availability) {
     const card = document.createElement("article");
     card.className = "myo-card";
 
@@ -283,6 +317,18 @@
       const li = document.createElement("li");
       li.className = "myo-item-row";
       li.textContent = `${Number(item.quantity) || 1} × ${String(item.name || "")}`;
+
+      const available = availability
+        ? availability.get(String(item.menu_item_id))
+        : undefined;
+      if (available === false) {
+        li.classList.add("myo-item-row--unavailable");
+        const note = document.createElement("span");
+        note.className = "myo-item-unavailable-note";
+        note.textContent = " (unavailable)";
+        li.appendChild(note);
+      }
+
       itemsList.appendChild(li);
     });
     card.appendChild(itemsList);
@@ -363,6 +409,7 @@
       const { data, error } = await supabaseClient
         .from("menu_items")
         .select("id")
+        .eq("is_available", true)
         .in("id", uniqueIds);
 
       if (error) throw error;
@@ -378,15 +425,20 @@
         return;
       }
 
-      if (missingCount > 0) {
-        showGlobalNotice(
-          `${missingCount} item(s) are no longer on the menu and were skipped.`
-        );
-      }
+      const skippedMessage =
+        missingCount > 0
+          ? `Some items in your previous order are currently unavailable and were not added to your cart. ` +
+            `(${missingCount} ${missingCount === 1 ? "item" : "items"} skipped)`
+          : "";
 
       if (getCart().length > 0) {
         const ok = window.confirm("Replace the items currently in your cart?");
         if (!ok) return;
+      }
+
+      if (skippedMessage) {
+        showGlobalNotice(skippedMessage);
+        setFlashMessage(skippedMessage);
       }
 
       saveCart(

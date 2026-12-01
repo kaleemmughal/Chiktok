@@ -10,6 +10,7 @@
 const CART_KEY = "dera-karahi-cart";
 const BRANCH_KEY = "dera-karahi-branch";
 const ORDER_KEY = "dera-karahi-order";
+const FLASH_KEY = "dera-karahi-flash";
 
 const CONFIG = {
   restaurantName: "Dera Karahi",
@@ -122,6 +123,25 @@ function clearCart() {
     localStorage.removeItem(CART_KEY);
   } catch (e) {}
   updateCartBadge();
+}
+
+/* ---------- Temporary messages (survive a page redirect) ---------- */
+function setFlashMessage(message) {
+  try {
+    sessionStorage.setItem(FLASH_KEY, String(message || ""));
+  } catch (e) {
+    /* storage unavailable — ignore */
+  }
+}
+
+function takeFlashMessage() {
+  try {
+    const message = sessionStorage.getItem(FLASH_KEY);
+    if (message) sessionStorage.removeItem(FLASH_KEY);
+    return message || "";
+  } catch (e) {
+    return "";
+  }
 }
 
 /* ---------- Menu loading (via Supabase) ---------- */

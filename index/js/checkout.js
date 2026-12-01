@@ -20,6 +20,7 @@ const form = document.getElementById("checkoutForm");
 async function init() {
   document.getElementById("year").textContent = new Date().getFullYear();
   updateCartBadge();
+  showFlashNotice();
 
   await initBranchContext();
   applyStoreStatus();
@@ -63,6 +64,20 @@ async function init() {
     document.getElementById("checkoutRoot").innerHTML = `
       <div class="load-error">Could not load the menu. <a href="index.html">Go back to menu</a>.</div>`;
   }
+}
+
+function showFlashNotice() {
+  const el = document.getElementById("checkoutNotice");
+  if (!el) return;
+
+  const message = takeFlashMessage();
+  if (!message) {
+    el.hidden = true;
+    return;
+  }
+
+  el.textContent = message;
+  el.hidden = false;
 }
 
 function renderEmptyCheckout() {
