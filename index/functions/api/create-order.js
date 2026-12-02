@@ -2,6 +2,23 @@
 const PK_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Earth radius 6371 km; e.g. haversineKm(0, 0, 0, 1) is about 111.19.
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+  const la1 = toRad(lat1);
+  const la2 = toRad(lat2);
+  const dLat = toRad(Number(lat2) - Number(lat1));
+  const dLng = toRad(Number(lng2) - Number(lng1));
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+const round2 = (x) => Math.round(x * 100) / 100;
+
 function parseCoord(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value === "string" && value.trim() !== "") {
@@ -215,7 +232,7 @@ export async function onRequestPost(context) {
   }
 
   const branchRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=id,name,is_active,accepting_orders`,
+    `${env.SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=id,name,is_active,accepting_orders,lat,lng,max_delivery_km,base_delivery_km,base_delivery_fee,extra_km_fee,min_delivery_order,free_delivery_enabled,free_delivery_over`,
     {
       headers: {
         apikey: env.SUPABASE_SECRET_KEY,
@@ -315,8 +332,69 @@ export async function onRequestPost(context) {
     });
   }
 
-  // 8. Insert parent row into `orders` and ask PostgREST for the created row back
-  const delivery_fee = 0; // Day 25 upgrades this to Haversine distance fee
+  // 8. Compute server-authoritative delivery fee & total, then insert into `orders`
+  let delivery_fee = 0;
+  let distance_km = null;
+
+  if (order_type === "delivery") {
+    const branchLat = parseCoord(branch.lat);
+    const branchLng = parseCoord(branch.lng);
+    const max_delivery_km = Number(branch.max_delivery_km);
+    const base_delivery_km = Number(branch.base_delivery_km);
+    const base_delivery_fee = Number(branch.base_delivery_fee);
+    const extra_km_fee = Number(branch.extra_km_fee);
+    const min_delivery_order = Number(branch.min_delivery_order);
+    const free_delivery_enabled = branch.free_delivery_enabled === true;
+    const rawFreeOver =
+      branch.free_delivery_over !== null &&
+      branch.free_delivery_over !== undefined &&
+      branch.free_delivery_over !== ""
+        ? Number(branch.free_delivery_over)
+        : null;
+    const free_delivery_over =
+      rawFreeOver !== null && Number.isFinite(rawFreeOver) ? rawFreeOver : null;
+
+    if (branchLat === null || branchLng === null) {
+      return Response.json(
+        { error: `Delivery is not available from ${branch.name} right now. Please choose pickup.` },
+        { status: 400 }
+      );
+    }
+
+    distance_km = round2(haversineKm(branchLat, branchLng, lat, lng));
+
+    if (distance_km > max_delivery_km) {
+      return Response.json(
+        {
+          error: `Sorry, this location is ${distance_km.toFixed(1)} km away from ${branch.name} (max delivery radius is ${max_delivery_km} km).`
+        },
+        { status: 400 }
+      );
+    }
+
+    if (subtotal < min_delivery_order) {
+      return Response.json(
+        {
+          error: `Minimum subtotal for delivery from ${branch.name} is Rs. ${min_delivery_order}.`
+        },
+        { status: 400 }
+      );
+    }
+
+    const dH = Math.round(distance_km * 100);
+    const bH = Math.round(base_delivery_km * 100);
+    const extraKm = dH <= bH ? 0 : Math.ceil((dH - bH) / 100);
+    delivery_fee = base_delivery_fee + extraKm * extra_km_fee;
+
+    if (
+      free_delivery_enabled === true &&
+      free_delivery_over !== null &&
+      subtotal >= free_delivery_over
+    ) {
+      delivery_fee = 0;
+    }
+  }
+
   const discount = 0;     // Day 26 upgrades this to server-verified promo discount
   const tax = 0;
   const total = subtotal + delivery_fee + tax - discount;
@@ -343,6 +421,7 @@ export async function onRequestPost(context) {
       branch_id: branch.id,
       subtotal,
       delivery_fee,
+      distance_km,
       tax,
       discount,
       total,
@@ -394,6 +473,9 @@ export async function onRequestPost(context) {
       order_number: createdOrder.order_number,
       tracking_token: createdOrder.tracking_token,
       total: createdOrder.total,
+      delivery_fee: createdOrder.delivery_fee ?? delivery_fee,
+      distance_km:
+        createdOrder.distance_km !== undefined ? createdOrder.distance_km : distance_km,
       branch_id: branch.id,
       branch_name: branch.name
     },

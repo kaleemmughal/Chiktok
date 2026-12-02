@@ -33,7 +33,7 @@
         client
           .from("branches")
           .select(
-            "id, name, slug, city, address, phone, open_time, close_time, is_active, accepting_orders, sort_order, lat, lng"
+            "id, name, slug, city, address, phone, open_time, close_time, is_active, accepting_orders, sort_order, lat, lng, max_delivery_km, base_delivery_km, base_delivery_fee, extra_km_fee, min_delivery_order, free_delivery_enabled, free_delivery_over"
           )
           .eq("is_active", true)
           .order("city", { ascending: true })
@@ -431,6 +431,15 @@
     return { categories, menu_items };
   }
 
+  function selectBranchById(id) {
+    const targetId = Number(id);
+    if (!Number.isFinite(targetId)) return false;
+    const branch = allBranches.find((b) => Number(b.id) === targetId);
+    if (!branch) return false;
+    selectBranch(branch);
+    return true;
+  }
+
   /* ---------- Exports ---------- */
   window.initBranchContext = initBranchContext;
   window.getEffectiveMenu = getEffectiveMenu;
@@ -439,6 +448,7 @@
     getAllBranches: () => allBranches.slice(),
     isMultiMode: () => multiMode,
     openBranchPicker,
+    selectBranchById,
     onBranchChange: (cb) => {
       if (typeof cb === "function") changeListeners.add(cb);
       return () => changeListeners.delete(cb);

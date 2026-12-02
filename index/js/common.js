@@ -219,3 +219,106 @@ function updateCartBadge() {
     el.classList.add("bump");
   });
 }
+
+/* ---------- Delivery distance & quote (pure helpers) ---------- */
+// Earth radius 6371 km; e.g. haversineKm(0, 0, 0, 1) is about 111.19.
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+  const la1 = toRad(lat1);
+  const la2 = toRad(lat2);
+  const dLat = toRad(Number(lat2) - Number(lat1));
+  const dLng = toRad(Number(lng2) - Number(lng1));
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function computeDeliveryQuote(branch, pinLat, pinLng, subtotal) {
+  const branchName = branch && branch.name ? String(branch.name).trim() : "this branch";
+  const bLat =
+    branch && branch.lat !== null && branch.lat !== undefined && branch.lat !== ""
+      ? Number(branch.lat)
+      : NaN;
+  const bLng =
+    branch && branch.lng !== null && branch.lng !== undefined && branch.lng !== ""
+      ? Number(branch.lng)
+      : NaN;
+  const pLat =
+    pinLat !== null && pinLat !== undefined && pinLat !== "" ? Number(pinLat) : NaN;
+  const pLng =
+    pinLng !== null && pinLng !== undefined && pinLng !== "" ? Number(pinLng) : NaN;
+  const maxKm =
+    branch &&
+    branch.max_delivery_km !== null &&
+    branch.max_delivery_km !== undefined &&
+    branch.max_delivery_km !== ""
+      ? Number(branch.max_delivery_km)
+      : NaN;
+
+  if (
+    !branch ||
+    !Number.isFinite(bLat) ||
+    !Number.isFinite(bLng) ||
+    !Number.isFinite(pLat) ||
+    !Number.isFinite(pLng) ||
+    !Number.isFinite(maxKm) ||
+    maxKm <= 0
+  ) {
+    return {
+      ok: false,
+      code: "no_coords",
+      message: `Delivery is not available from ${branchName} right now. Please choose Pickup.`,
+    };
+  }
+
+  const rawDist = haversineKm(bLat, bLng, pLat, pLng);
+  const distanceKm = Math.round(rawDist * 100) / 100;
+
+  if (distanceKm > maxKm) {
+    return {
+      ok: false,
+      code: "out_of_zone",
+      distanceKm,
+      message: `Sorry, this location is ${distanceKm.toFixed(1)} km away from ${branchName} (max delivery radius is ${maxKm} km).`,
+    };
+  }
+
+  const minOrder = Number(branch.min_delivery_order) || 0;
+  const sub = Number(subtotal) || 0;
+  if (minOrder > 0 && sub < minOrder) {
+    return {
+      ok: false,
+      code: "below_min",
+      distanceKm,
+      message:
+        "Minimum subtotal for delivery from " +
+        branchName +
+        " is " +
+        formatPrice(minOrder) +
+        ".",
+    };
+  }
+
+  const freeEnabled = branch.free_delivery_enabled === true;
+  const freeOver =
+    branch.free_delivery_over !== null &&
+    branch.free_delivery_over !== undefined &&
+    branch.free_delivery_over !== ""
+      ? Number(branch.free_delivery_over)
+      : NaN;
+
+  if (freeEnabled && Number.isFinite(freeOver) && sub >= freeOver) {
+    return { ok: true, distanceKm, fee: 0, free: true };
+  }
+
+  const baseKm = Number(branch.base_delivery_km) || 0;
+  const baseFee = Number(branch.base_delivery_fee) || 0;
+  const extraKmFee = Number(branch.extra_km_fee) || 0;
+  const extraKm = distanceKm > baseKm ? Math.ceil(distanceKm - baseKm) : 0;
+  const fee = Math.max(0, Math.round(baseFee + extraKm * extraKmFee));
+
+  return { ok: true, distanceKm, fee, free: fee === 0 };
+}

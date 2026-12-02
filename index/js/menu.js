@@ -352,19 +352,33 @@ function renderCartDrawer() {
 
   document.getElementById("cartSubtotal").textContent = formatPrice(subtotal);
 
-  const remaining = CONFIG.freeDeliveryThreshold - subtotal;
-  if (remaining > 0) {
-    fdEl.hidden = false;
-    const pct = Math.min(
-      100,
-      Math.round((subtotal / CONFIG.freeDeliveryThreshold) * 100)
-    );
-    fdEl.innerHTML = `
-      <div class="fd-text">Add <strong>${formatPrice(remaining)}</strong> more for FREE delivery</div>
-      <div class="fd-bar"><div class="fd-fill" style="width:${pct}%"></div></div>`;
+  const freeOver =
+    activeBranch &&
+    activeBranch.free_delivery_over !== null &&
+    activeBranch.free_delivery_over !== undefined &&
+    activeBranch.free_delivery_over !== ""
+      ? Number(activeBranch.free_delivery_over)
+      : NaN;
+  const showFreeBar =
+    Boolean(activeBranch) &&
+    activeBranch.free_delivery_enabled === true &&
+    Number.isFinite(freeOver);
+
+  if (!showFreeBar) {
+    fdEl.hidden = true;
+    fdEl.textContent = "";
   } else {
-    fdEl.hidden = false;
-    fdEl.innerHTML =
-      '<div class="fd-text fd-done">🎉 You\'ve unlocked FREE delivery!</div>';
+    const remaining = freeOver - subtotal;
+    if (remaining > 0) {
+      fdEl.hidden = false;
+      const pct = Math.min(100, Math.round((subtotal / freeOver) * 100));
+      fdEl.innerHTML = `
+        <div class="fd-text">Add <strong>${formatPrice(remaining)}</strong> more for FREE delivery</div>
+        <div class="fd-bar"><div class="fd-fill" style="width:${pct}%"></div></div>`;
+    } else {
+      fdEl.hidden = false;
+      fdEl.innerHTML =
+        '<div class="fd-text fd-done">🎉 You\'ve unlocked FREE delivery!</div>';
+    }
   }
 }

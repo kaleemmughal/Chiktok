@@ -9,6 +9,7 @@ let orderType = "delivery";
 let lines = [];
 let subtotal = 0;
 let deliveryFee = 0;
+let deliveryQuote = null;
 let total = 0;
 let isSubmitting = false;
 let isStoreClosed = false;
@@ -19,6 +20,7 @@ let deliveryPin = null; // { lat, lng } or null
 let deliveryMap = null;
 let customerMarker = null;
 let branchMarker = null;
+let zoneCircle = null;
 let mapInitialized = false;
 let mapResizeBound = false;
 
@@ -37,12 +39,17 @@ async function init() {
       applyStoreStatus();
       renderBranchInfo();
       updateBranchMarker(branch);
+      updateZoneCircle(branch);
       if (deliveryMap && !deliveryPin) {
-        const coords = getBranchCoords(branch);
-        if (coords) {
-          deliveryMap.setView(coords, 15);
+        if (zoneCircle) {
+          deliveryMap.fitBounds(zoneCircle.getBounds());
         } else {
-          deliveryMap.setView(CONFIG.mapDefaultCenter, CONFIG.mapDefaultZoom);
+          const coords = getBranchCoords(branch);
+          if (coords) {
+            deliveryMap.setView(coords, 15);
+          } else {
+            deliveryMap.setView(CONFIG.mapDefaultCenter, CONFIG.mapDefaultZoom);
+          }
         }
       }
       if (savedAddresses.length > 0) renderSavedAddressOptions();
@@ -290,18 +297,36 @@ function applyStoreStatus() {
 
 function updatePlaceOrderButton() {
   const btn = document.getElementById("placeOrder");
+  const hint = document.getElementById("placeOrderHint");
   if (!btn || isSubmitting) return;
 
-  const disabled = isStoreClosed || hasUnavailableItems;
+  let blockReason = "";
+  if (isStoreClosed) {
+    blockReason = "We are currently closed for orders.";
+  } else if (hasUnavailableItems) {
+    blockReason = "Remove unavailable items from your cart before ordering.";
+  } else if (orderType === "delivery" && !deliveryPin) {
+    blockReason = "Please set your delivery location pin on the map.";
+  } else if (orderType === "delivery" && deliveryQuote && !deliveryQuote.ok) {
+    blockReason = deliveryQuote.message || "Delivery is not available for this location.";
+  }
+
+  const disabled = Boolean(blockReason);
   btn.disabled = disabled;
   if (disabled) {
     btn.setAttribute("aria-disabled", "true");
-    btn.title = isStoreClosed
-      ? "We are currently closed for orders."
-      : "Remove unavailable items from your cart before ordering.";
+    btn.title = blockReason;
+    if (hint) {
+      hint.textContent = blockReason;
+      hint.hidden = false;
+    }
   } else {
     btn.removeAttribute("aria-disabled");
     btn.removeAttribute("title");
+    if (hint) {
+      hint.textContent = "";
+      hint.hidden = true;
+    }
   }
 }
 
@@ -382,12 +407,26 @@ function computeTotals() {
   hasUnavailableItems = lines.some((l) => !l.available);
   subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
 
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+
   if (orderType === "delivery") {
-    deliveryFee =
-      subtotal >= CONFIG.freeDeliveryThreshold || subtotal === 0
-        ? 0
-        : CONFIG.deliveryFee;
+    if (deliveryPin) {
+      deliveryQuote = computeDeliveryQuote(
+        activeBranch,
+        deliveryPin.lat,
+        deliveryPin.lng,
+        subtotal
+      );
+      deliveryFee = deliveryQuote.ok ? deliveryQuote.fee : 0;
+    } else {
+      deliveryQuote = null;
+      deliveryFee = 0;
+    }
   } else {
+    deliveryQuote = null;
     deliveryFee = 0;
   }
 
@@ -419,12 +458,122 @@ function renderSummary() {
     )
     .join("");
 
+  let feeText = "FREE";
+  if (orderType === "pickup") {
+    feeText = "FREE";
+  } else if (!deliveryPin) {
+    feeText = "Set your pin";
+  } else if (deliveryQuote && deliveryQuote.ok) {
+    feeText = deliveryQuote.fee === 0 ? "FREE" : formatPrice(deliveryQuote.fee);
+  } else {
+    feeText = "Not available";
+  }
+
   document.getElementById("summarySubtotal").textContent = formatPrice(subtotal);
-  document.getElementById("summaryFee").textContent =
-    deliveryFee === 0 ? "FREE" : formatPrice(deliveryFee);
+  document.getElementById("summaryFee").textContent = feeText;
   document.getElementById("summaryTotal").textContent = formatPrice(total);
   document.getElementById("placeOrderTotal").textContent = formatPrice(total);
+  renderZoneStatus(activeBranch);
+  renderBranchSuggestion(activeBranch);
   updatePlaceOrderButton();
+}
+
+function renderZoneStatus(activeBranch) {
+  const el = document.getElementById("zoneStatus");
+  if (!el) return;
+
+  if (orderType !== "delivery" || !deliveryPin || !deliveryQuote) {
+    el.textContent = "";
+    el.classList.remove("is-error");
+    el.hidden = true;
+    return;
+  }
+
+  const branchName = activeBranch ? String(activeBranch.name || "").trim() : "this branch";
+  el.hidden = false;
+
+  if (deliveryQuote.ok) {
+    el.classList.remove("is-error");
+    const feePart =
+      deliveryQuote.fee === 0
+        ? "Free delivery"
+        : `Delivery fee: ${formatPrice(deliveryQuote.fee)}`;
+    el.textContent = `Distance from ${branchName}: ${deliveryQuote.distanceKm.toFixed(1)} km (straight line). ${feePart}`;
+  } else {
+    el.classList.add("is-error");
+    el.textContent = deliveryQuote.message;
+  }
+}
+
+function renderBranchSuggestion(activeBranch) {
+  const el = document.getElementById("branchSuggestion");
+  if (!el) return;
+
+  el.textContent = "";
+  el.hidden = true;
+
+  const isMulti =
+    window.BranchStore &&
+    typeof BranchStore.isMultiMode === "function" &&
+    BranchStore.isMultiMode();
+
+  if (
+    !isMulti ||
+    orderType !== "delivery" ||
+    !deliveryPin ||
+    !deliveryQuote ||
+    deliveryQuote.ok ||
+    deliveryQuote.code !== "out_of_zone" ||
+    typeof BranchStore.getAllBranches !== "function"
+  ) {
+    return;
+  }
+
+  const all = BranchStore.getAllBranches();
+  const activeId = activeBranch ? Number(activeBranch.id) : null;
+  let nearest = null;
+
+  for (let i = 0; i < all.length; i++) {
+    const b = all[i];
+    if (!b || (activeId !== null && Number(b.id) === activeId)) continue;
+    if (b.accepting_orders === false) continue;
+
+    const bLat = toFiniteCoord(b.lat);
+    const bLng = toFiniteCoord(b.lng);
+    const maxKm = Number(b.max_delivery_km);
+    if (bLat === null || bLng === null || !Number.isFinite(maxKm) || maxKm <= 0) continue;
+
+    const distKm =
+      Math.round(haversineKm(bLat, bLng, deliveryPin.lat, deliveryPin.lng) * 100) / 100;
+    if (distKm <= maxKm) {
+      if (!nearest || distKm < nearest.distKm) {
+        nearest = { branch: b, distKm };
+      }
+    }
+  }
+
+  if (!nearest) return;
+
+  const currentName = activeBranch ? String(activeBranch.name || "").trim() : "this branch";
+  const closerName = String(nearest.branch.name || "").trim();
+
+  const text = document.createElement("span");
+  text.className = "branch-suggestion-text";
+  text.textContent = `You are outside ${currentName} zone, but inside ${closerName} (${nearest.distKm.toFixed(1)} km).`;
+
+  const switchBtn = document.createElement("button");
+  switchBtn.type = "button";
+  switchBtn.className = "btn btn-sm btn-primary branch-suggestion-btn";
+  switchBtn.textContent = `Switch to ${closerName}`;
+  switchBtn.addEventListener("click", () => {
+    if (window.BranchStore && typeof BranchStore.selectBranchById === "function") {
+      BranchStore.selectBranchById(nearest.branch.id);
+    }
+  });
+
+  el.appendChild(text);
+  el.appendChild(switchBtn);
+  el.hidden = false;
 }
 
 function bindSummaryEvents() {
@@ -514,6 +663,25 @@ function updateBranchMarker(branch) {
   branchMarker.bindTooltip(tooltipEl);
 }
 
+function updateZoneCircle(branch) {
+  if (!deliveryMap || typeof window.L === "undefined") return null;
+  if (zoneCircle) {
+    zoneCircle.remove();
+    zoneCircle = null;
+  }
+  const coords = getBranchCoords(branch);
+  const maxKm = branch ? Number(branch.max_delivery_km) : NaN;
+  if (!coords || !Number.isFinite(maxKm) || maxKm <= 0) return null;
+
+  zoneCircle = L.circle(coords, {
+    radius: maxKm * 1000,
+    interactive: false,
+    weight: 2,
+    fillOpacity: 0.06,
+  }).addTo(deliveryMap);
+  return zoneCircle;
+}
+
 function setCustomerPin(lat, lng, statusOverride) {
   const rLat = roundCoord(lat);
   const rLng = roundCoord(lng);
@@ -542,6 +710,10 @@ function setCustomerPin(lat, lng, statusOverride) {
 
   setPinStatus(statusOverride || "Pin set. Drag it to adjust.", false);
   hideFormError();
+  if (getCartCount() > 0) {
+    computeTotals();
+    renderSummary();
+  }
 }
 
 function bindUseMyLocationButton() {
@@ -631,6 +803,10 @@ function initDeliveryMap() {
   }).addTo(deliveryMap);
 
   updateBranchMarker(activeBranch);
+  updateZoneCircle(activeBranch);
+  if (!deliveryPin && zoneCircle) {
+    deliveryMap.fitBounds(zoneCircle.getBounds());
+  }
 
   if (!deliveryPin) {
     setPinStatus("Tap the map to drop a pin on your gate, or use My Current Location.", false);
@@ -673,6 +849,11 @@ function bindForm() {
       showFormError(
         "Please remove items that are unavailable at the selected branch before placing your order."
       );
+      return;
+    }
+
+    if (orderType === "delivery" && deliveryPin && deliveryQuote && !deliveryQuote.ok) {
+      showFormError(deliveryQuote.message || "Delivery is not available for this location.");
       return;
     }
 
@@ -750,7 +931,14 @@ function clearFieldError(name) {
 
 /* ---------- Place order (POST /api/create-order) ---------- */
 async function placeOrder() {
-  if (isSubmitting || isStoreClosed || hasUnavailableItems) return;
+  if (
+    isSubmitting ||
+    isStoreClosed ||
+    hasUnavailableItems ||
+    (orderType === "delivery" && (!deliveryPin || (deliveryQuote && !deliveryQuote.ok)))
+  ) {
+    return;
+  }
   isSubmitting = true;
 
   const activeBranch =

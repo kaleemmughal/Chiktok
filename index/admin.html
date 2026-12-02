@@ -367,47 +367,9 @@
             </div>
           </div>
 
-          <div class="admin-card">
-            <div class="admin-card-header">
-              <div class="admin-card-heading">
-                <h2>Store Settings</h2>
-                <p class="admin-section-subtitle">Opening hours and delivery pricing.</p>
-              </div>
-            </div>
-
-            <form id="store-settings-form" class="store-settings-form" novalidate>
-              <div class="admin-form-grid">
-                <div class="field">
-                  <label for="setting-open-time">Opening Time</label>
-                  <input id="setting-open-time" name="open_time" type="time" />
-                </div>
-
-                <div class="field">
-                  <label for="setting-close-time">Closing Time</label>
-                  <input id="setting-close-time" name="close_time" type="time" />
-                </div>
-
-                <div class="field admin-form-span-2">
-                  <label for="setting-base-delivery-fee">Base Delivery Fee (Rs)</label>
-                  <input
-                    id="setting-base-delivery-fee"
-                    name="base_delivery_fee"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="150"
-                  />
-                </div>
-              </div>
-
-              <div id="store-settings-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
-
-              <div class="admin-form-actions">
-                <button type="submit" class="btn btn-primary" id="save-store-settings-btn">Save Settings</button>
-              </div>
-            </form>
-          </div>
+          <p class="admin-section-subtitle store-settings-note">
+            Delivery fees, zones and opening hours are set per branch in Branches &amp; Mode.
+          </p>
         </div>
 
         <!-- Branches & Mode tab -->

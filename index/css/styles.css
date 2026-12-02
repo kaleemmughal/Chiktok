@@ -3122,5 +3122,25 @@ a.order-phone:hover {
 #deliveryMap { height: 280px; width: 100%; }
 .pin-status { font-size: 0.85rem; color: var(--text-muted); margin: 8px 0 12px; }
 .pin-status.is-error { color: #c62828; }
+#zoneStatus, .zone-status { font-size: 0.85rem; color: var(--text-muted); margin: 4px 0 10px; }
+#zoneStatus.is-error, .zone-status.is-error { color: #c62828; font-weight: 500; }
+.branch-suggestion-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+}
+.branch-suggestion-text { color: var(--text); flex: 1 1 200px; }
+.place-order-hint { font-size: 0.82rem; color: var(--text-muted); margin: 8px 0 0; text-align: center; }
+.order-pin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.order-distance { font-size: 0.85rem; color: var(--text-muted); font-weight: 500; }
+.store-settings-note { margin-top: 12px; }
 .pin-icon, .branch-icon { background: none; border: none; font-size: 28px; line-height: 1; text-align: center; }
 .order-map-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 600; text-decoration: none; background: var(--surface-2); }

@@ -561,6 +561,7 @@
             ? NaN
             : Number(safeOrder.lng);
         if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          const pinRow = makeElement("div", "order-pin-row");
           const mapLink = document.createElement("a");
           mapLink.className = "order-map-link";
           mapLink.href =
@@ -571,7 +572,25 @@
           mapLink.target = "_blank";
           mapLink.rel = "noopener noreferrer";
           mapLink.textContent = "Navigate to Customer Pin";
-          customer.appendChild(mapLink);
+          pinRow.appendChild(mapLink);
+
+          if (
+            safeOrder.distance_km !== null &&
+            safeOrder.distance_km !== undefined &&
+            safeOrder.distance_km !== ""
+          ) {
+            const distNum = Number(safeOrder.distance_km);
+            if (Number.isFinite(distNum)) {
+              pinRow.appendChild(
+                makeElement(
+                  "span",
+                  "order-distance",
+                  "Distance: " + distNum.toFixed(1) + " km"
+                )
+              );
+            }
+          }
+          customer.appendChild(pinRow);
         } else {
           customer.appendChild(makeElement("span", "text-muted", "No map pin saved"));
         }
@@ -2427,25 +2446,6 @@
     const acceptingOrdersToggle = document.getElementById("setting-accepting-orders");
     const acceptingOrdersLabel = document.getElementById("accepting-orders-label");
     const storeMasterCard = document.querySelector("#admin-panel-settings .store-master-card");
-    const storeSettingsForm = document.getElementById("store-settings-form");
-    const openTimeInput = document.getElementById("setting-open-time");
-    const closeTimeInput = document.getElementById("setting-close-time");
-    const baseDeliveryFeeInput = document.getElementById("setting-base-delivery-fee");
-    const saveStoreSettingsBtn = document.getElementById("save-store-settings-btn");
-    const storeSettingsError = document.getElementById("store-settings-error");
-
-    function setStoreSettingsError(message) {
-      if (!storeSettingsError) return;
-      if (message) {
-        storeSettingsError.textContent = message;
-        storeSettingsError.hidden = false;
-        storeSettingsError.removeAttribute("hidden");
-      } else {
-        storeSettingsError.textContent = "";
-        storeSettingsError.hidden = true;
-        storeSettingsError.setAttribute("hidden", "");
-      }
-    }
 
     function normalizeSettingTime(value) {
       const raw = String(value === undefined || value === null ? "" : value).trim();
@@ -2493,24 +2493,6 @@
         acceptingOrdersToggle.checked = isAccepting;
       }
       updateAcceptingOrdersUI(isAccepting);
-
-      if (openTimeInput) {
-        openTimeInput.value = normalizeSettingTime(storeSettings.open_time);
-      }
-      if (closeTimeInput) {
-        closeTimeInput.value = normalizeSettingTime(storeSettings.close_time);
-      }
-      if (baseDeliveryFeeInput) {
-        const rawFee = storeSettings.base_delivery_fee;
-        if (rawFee === undefined || rawFee === null || String(rawFee).trim() === "") {
-          baseDeliveryFeeInput.value = "";
-        } else {
-          const fee = Number(rawFee);
-          baseDeliveryFeeInput.value = Number.isFinite(fee)
-            ? String(Math.max(0, Math.round(fee)))
-            : String(rawFee);
-        }
-      }
     }
 
     async function loadStoreSettings(force) {
@@ -2591,57 +2573,6 @@
           showToast(err.message || "Could not update order acceptance.", "error");
         } finally {
           acceptingOrdersToggle.disabled = false;
-        }
-      });
-    }
-
-    if (storeSettingsForm) {
-      storeSettingsForm.addEventListener("submit", async function (event) {
-        event.preventDefault();
-        setStoreSettingsError("");
-
-        const openTime = openTimeInput ? openTimeInput.value : "";
-        const closeTime = closeTimeInput ? closeTimeInput.value : "";
-        const feeText = baseDeliveryFeeInput ? baseDeliveryFeeInput.value.trim() : "";
-
-        let deliveryFee = 0;
-        if (feeText !== "") {
-          const parsedFee = Number(feeText);
-          if (!Number.isInteger(parsedFee) || parsedFee < 0) {
-            setStoreSettingsError("Base delivery fee must be a whole number of 0 or more.");
-            if (baseDeliveryFeeInput) baseDeliveryFeeInput.focus();
-            return;
-          }
-          deliveryFee = parsedFee;
-        }
-
-        if (saveStoreSettingsBtn) {
-          saveStoreSettingsBtn.disabled = true;
-          saveStoreSettingsBtn.textContent = "Saving…";
-        }
-
-        try {
-          await upsertStoreSettings([
-            ["open_time", openTime],
-            ["close_time", closeTime],
-            ["base_delivery_fee", deliveryFee],
-          ]);
-
-          storeSettings.open_time = openTime;
-          storeSettings.close_time = closeTime;
-          storeSettings.base_delivery_fee = String(deliveryFee);
-
-          showToast("Store settings saved.", "success");
-        } catch (err) {
-          console.error("Could not save store settings:", err);
-          setStoreSettingsError(
-            err.message || "Could not save store settings. Please try again."
-          );
-        } finally {
-          if (saveStoreSettingsBtn) {
-            saveStoreSettingsBtn.disabled = false;
-            saveStoreSettingsBtn.textContent = "Save Settings";
-          }
         }
       });
     }
@@ -2735,6 +2666,11 @@
       const closeVal = escapeHTML(normalizeSettingTime(b.close_time) || "00:00");
       const isAccepting = b.accepting_orders !== false;
       const isActive = b.is_active !== false;
+      const freeDeliveryEnabled = b.free_delivery_enabled === true;
+      const freeOverVal =
+        b.free_delivery_over !== undefined && b.free_delivery_over !== null
+          ? escapeHTML(b.free_delivery_over)
+          : "";
 
       return `
         <div class="admin-form-grid">
@@ -2799,6 +2735,16 @@
             <input type="number" min="0" step="1" data-b-field="sort_order" value="${val(b.sort_order, 0)}" />
           </div>
           <div class="field admin-form-span-2">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" data-b-field="free_delivery_enabled" ${freeDeliveryEnabled ? "checked" : ""} />
+              <span>Offer free delivery</span>
+            </label>
+          </div>
+          <div class="field admin-form-span-2" data-b-free-over-wrap ${freeDeliveryEnabled ? "" : "hidden"}>
+            <label>Free delivery on orders of at least (Rs)</label>
+            <input type="number" min="0" step="1" data-b-field="free_delivery_over" value="${freeOverVal}" placeholder="e.g. 1500" />
+          </div>
+          <div class="field admin-form-span-2">
             <label>Telegram Chat ID <span class="optional">(stored securely in branch_secrets)</span></label>
             <input type="text" data-b-field="telegram_chat_id" value="${val(secretChatId)}" placeholder="e.g. -1001234567890" autocomplete="off" />
           </div>
@@ -2841,6 +2787,17 @@
       };
       nameIn.addEventListener("input", maybeUpdate);
       cityIn.addEventListener("input", maybeUpdate);
+    }
+
+    function wireFreeDeliveryToggle(container) {
+      const checkEl = container.querySelector('[data-b-field="free_delivery_enabled"]');
+      const wrapEl = container.querySelector("[data-b-free-over-wrap]");
+      if (!checkEl || !wrapEl) return;
+      const sync = () => {
+        wrapEl.hidden = !checkEl.checked;
+      };
+      sync();
+      checkEl.addEventListener("change", sync);
     }
 
     function parseBranchFormValues(container, existingBranch) {
@@ -2928,6 +2885,31 @@
         }
       }
 
+      if (parsedNums.max_delivery_km <= 0) {
+        return { error: "Max delivery km must be greater than 0." };
+      }
+      if (parsedNums.base_delivery_km > parsedNums.max_delivery_km) {
+        return { error: "Base delivery km cannot exceed max delivery km." };
+      }
+
+      const free_delivery_enabled = getChecked("free_delivery_enabled");
+      const freeOverRaw = getVal("free_delivery_over");
+      let free_delivery_over = null;
+      if (freeOverRaw !== "") {
+        const parsedOver = Number(freeOverRaw);
+        if (!Number.isInteger(parsedOver) || parsedOver < 0) {
+          return {
+            error: "Free delivery threshold must be a whole number of Rs 0 or more.",
+          };
+        }
+        free_delivery_over = parsedOver;
+      }
+      if (free_delivery_enabled && free_delivery_over === null) {
+        return {
+          error: "Please enter the minimum order amount (Rs) for free delivery.",
+        };
+      }
+
       // Guard against deactivating default branch in single mode or last active branch
       if (existingBranch && existingBranch.is_active !== false && !is_active) {
         if (
@@ -2958,6 +2940,8 @@
           close_time: close_time || null,
           accepting_orders,
           is_active,
+          free_delivery_enabled,
+          free_delivery_over,
           ...parsedNums,
         },
         telegram_chat_id: telegram_chat_id || null,
@@ -2995,6 +2979,7 @@
       formEl.noValidate = true;
       formEl.innerHTML = buildBranchFormHTML(branch, secretChatId, false);
       wireSlugAutoGen(formEl, false);
+      wireFreeDeliveryToggle(formEl);
 
       formEl.addEventListener("submit", async function (e) {
         e.preventDefault();
@@ -3178,6 +3163,7 @@
         if (addBranchForm) {
           addBranchForm.innerHTML = buildBranchFormHTML({}, "", true);
           wireSlugAutoGen(addBranchForm, true);
+          wireFreeDeliveryToggle(addBranchForm);
         }
       }
 

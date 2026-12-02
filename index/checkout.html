@@ -85,6 +85,8 @@
                   <div class="delivery-map-wrap"><div id="deliveryMap" role="application" aria-label="Delivery location map"></div></div>
                   <button type="button" class="btn btn-ghost" id="useMyLocationBtn">📍 Use My Current Location</button>
                   <p id="pinStatus" class="pin-status" role="status" aria-live="polite"></p>
+                  <p id="zoneStatus" class="zone-status" role="status" aria-live="polite" hidden></p>
+                  <div id="branchSuggestion" class="branch-suggestion-banner" role="status" aria-live="polite" hidden></div>
                 </div>
                 <label for="address">House / Flat No., Street &amp; Nearest Landmark (Required)</label>
                 <textarea id="address" name="address" rows="3" placeholder="House, street, area, city" autocomplete="street-address"></textarea>
@@ -103,6 +105,7 @@
               <button type="submit" class="btn btn-primary btn-block" id="placeOrder">
                 Place Order · <span id="placeOrderTotal">Rs 0</span>
               </button>
+              <p id="placeOrderHint" class="place-order-hint" role="status" aria-live="polite" hidden></p>
               <div id="checkoutError" class="form-error" role="alert" aria-live="assertive" hidden></div>
             </form>
           </section>
