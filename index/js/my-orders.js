@@ -340,6 +340,14 @@
     const totalWrap = document.createElement("div");
     totalWrap.className = "myo-total-wrap";
 
+    const orderDiscount = Number(order.discount) || 0;
+    if (orderDiscount > 0) {
+      const discountLine = document.createElement("span");
+      discountLine.className = "myo-discount-line";
+      discountLine.textContent = "Discount: -" + formatPrice(orderDiscount);
+      totalWrap.appendChild(discountLine);
+    }
+
     const totalLabel = document.createElement("span");
     totalLabel.className = "myo-total-label";
     totalLabel.textContent = "Total";

@@ -654,6 +654,16 @@
         "Discount",
         discount > 0 ? "- " + formatOrderMoney(discount) : formatOrderMoney(0)
       );
+      const promoCode = String(safeOrder.promo_code || "").trim();
+      if (promoCode || discount > 0) {
+        totals.appendChild(
+          makeElement(
+            "div",
+            "order-promo-line",
+            `Promo: ${promoCode || "DISCOUNT"} (-${formatOrderMoney(discount)})`
+          )
+        );
+      }
       appendOrderTotal(totals, "Total", formatOrderMoney(total), "grand");
       body.appendChild(totals);
 
@@ -1197,9 +1207,16 @@
         adminDashboard.style.display = "";
       }
 
-      // Show the master switch card to admins only
+      // Show the master switch card, promo settings card, and Promo Codes tab to admins only
+      const isAdmin = currentUserRole === "admin";
       if (storeMasterCard) {
-        storeMasterCard.hidden = currentUserRole !== "admin";
+        storeMasterCard.hidden = !isAdmin;
+      }
+      if (promoSettingsCard) {
+        promoSettingsCard.hidden = !isAdmin;
+      }
+      if (promosTabBtn) {
+        promosTabBtn.hidden = !isAdmin;
       }
 
       // Display "Logged in as [email]"
@@ -1231,9 +1248,14 @@
       const activeTabName = activeTabButton
         ? activeTabButton.getAttribute("data-admin-tab")
         : "dashboard";
-      if (activeTabName === "menu") loadMenuManager();
-      if (activeTabName === "settings") loadStoreSettings();
-      if (activeTabName === "branches") loadBranchesTab();
+      if (activeTabName === "promos" && currentUserRole !== "admin") {
+        activateAdminTab("dashboard");
+      } else {
+        if (activeTabName === "menu") loadMenuManager();
+        if (activeTabName === "settings") loadStoreSettings();
+        if (activeTabName === "branches") loadBranchesTab();
+        if (activeTabName === "promos") loadPromosTab();
+      }
 
       // Start the Realtime subscription only after the existing admin role check confirms the user is authorized
       subscribeToLiveOrders();
@@ -1271,6 +1293,9 @@
       isMenuManagerLoaded = false;
       isStoreSettingsLoaded = false;
       isBranchesTabLoaded = false;
+      isPromosTabLoaded = false;
+      if (promosTabBtn) promosTabBtn.hidden = true;
+      if (promoSettingsCard) promoSettingsCard.hidden = true;
       adminBranchMode = "single";
       adminDefaultBranchId = null;
       branchSecretsMap = new Map();
@@ -1640,6 +1665,9 @@
     );
 
     function activateAdminTab(tabName) {
+      if (tabName === "promos" && currentUserRole !== "admin") {
+        tabName = "dashboard";
+      }
       adminTabButtons.forEach(function (button) {
         const isActive = button.getAttribute("data-admin-tab") === tabName;
         button.classList.toggle("is-active", isActive);
@@ -1656,6 +1684,7 @@
       if (tabName === "menu") loadMenuManager();
       if (tabName === "settings") loadStoreSettings();
       if (tabName === "branches") loadBranchesTab();
+      if (tabName === "promos") loadPromosTab();
     }
 
     adminTabButtons.forEach(function (button) {
@@ -1666,12 +1695,15 @@
       button.addEventListener("keydown", function (event) {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        const currentIndex = adminTabButtons.indexOf(button);
+        const visibleButtons = adminTabButtons.filter(function (b) {
+          return !b.hidden;
+        });
+        const currentIndex = visibleButtons.indexOf(button);
         if (currentIndex === -1) return;
         const direction = event.key === "ArrowRight" ? 1 : -1;
         const nextIndex =
-          (currentIndex + direction + adminTabButtons.length) % adminTabButtons.length;
-        const nextButton = adminTabButtons[nextIndex];
+          (currentIndex + direction + visibleButtons.length) % visibleButtons.length;
+        const nextButton = visibleButtons[nextIndex];
         nextButton.focus();
         activateAdminTab(nextButton.getAttribute("data-admin-tab") || "dashboard");
       });
@@ -2445,7 +2477,10 @@
     // ============================================================
     const acceptingOrdersToggle = document.getElementById("setting-accepting-orders");
     const acceptingOrdersLabel = document.getElementById("accepting-orders-label");
-    const storeMasterCard = document.querySelector("#admin-panel-settings .store-master-card");
+    const storeMasterCard = document.getElementById("store-master-card");
+    const promoSettingsCard = document.getElementById("promo-settings-card");
+    const promoEnabledToggle = document.getElementById("setting-promo-enabled");
+    const promoEnabledLabel = document.getElementById("promo-enabled-label");
 
     function normalizeSettingTime(value) {
       const raw = String(value === undefined || value === null ? "" : value).trim();
@@ -2479,6 +2514,16 @@
       }
     }
 
+    function updatePromoEnabledUI(isEnabled) {
+      if (promoEnabledLabel) {
+        promoEnabledLabel.textContent = isEnabled ? "Enabled" : "Off";
+        promoEnabledLabel.classList.toggle("is-off", !isEnabled);
+      }
+      if (promoDisabledWarning) {
+        promoDisabledWarning.hidden = isEnabled;
+      }
+    }
+
     function applyStoreSettingsToForm() {
       const acceptingValue = String(
         storeSettings.accepting_orders === undefined || storeSettings.accepting_orders === null
@@ -2493,6 +2538,12 @@
         acceptingOrdersToggle.checked = isAccepting;
       }
       updateAcceptingOrdersUI(isAccepting);
+
+      const promoEnabled = String(storeSettings.promo_enabled || "").trim() === "true";
+      if (promoEnabledToggle) {
+        promoEnabledToggle.checked = promoEnabled;
+      }
+      updatePromoEnabledUI(promoEnabled);
     }
 
     async function loadStoreSettings(force) {
@@ -2504,6 +2555,7 @@
 
       isStoreSettingsLoading = true;
       if (acceptingOrdersToggle) acceptingOrdersToggle.disabled = true;
+      if (promoEnabledToggle) promoEnabledToggle.disabled = true;
 
       try {
         const { data, error } = await db.from("settings").select("key, value");
@@ -2529,6 +2581,7 @@
       } finally {
         isStoreSettingsLoading = false;
         if (acceptingOrdersToggle) acceptingOrdersToggle.disabled = false;
+        if (promoEnabledToggle) promoEnabledToggle.disabled = false;
       }
     }
 
@@ -2573,6 +2626,34 @@
           showToast(err.message || "Could not update order acceptance.", "error");
         } finally {
           acceptingOrdersToggle.disabled = false;
+        }
+      });
+    }
+
+    // Promo codes master toggle — saved immediately (admin-only)
+    if (promoEnabledToggle) {
+      promoEnabledToggle.addEventListener("change", async function () {
+        if (currentUserRole !== "admin") return;
+        const isEnabled = promoEnabledToggle.checked;
+        promoEnabledToggle.disabled = true;
+
+        try {
+          await upsertStoreSettings([
+            ["promo_enabled", isEnabled ? "true" : "false"],
+          ]);
+          storeSettings.promo_enabled = isEnabled ? "true" : "false";
+          updatePromoEnabledUI(isEnabled);
+          showToast(
+            isEnabled ? "Promo codes enabled." : "Promo codes switched off.",
+            "success"
+          );
+        } catch (err) {
+          console.error("Could not update promo_enabled:", err);
+          promoEnabledToggle.checked = !isEnabled;
+          updatePromoEnabledUI(!isEnabled);
+          showToast(err.message || "Could not update promo code setting.", "error");
+        } finally {
+          promoEnabledToggle.disabled = false;
         }
       });
     }
@@ -3380,6 +3461,358 @@
     if (refreshBranchesBtn) {
       refreshBranchesBtn.addEventListener("click", function () {
         loadBranchesTab(true);
+      });
+    }
+
+    // ============================================================
+    // Promo Codes Tab (Admin-only)
+    // ============================================================
+    const promosTabBtn = document.getElementById("tab-promos");
+    const promoDisabledWarning = document.getElementById("promo-disabled-warning");
+    const createPromoForm = document.getElementById("create-promo-form");
+    const promoCodeInput = document.getElementById("promo-code-input");
+    const promoTypeSelect = document.getElementById("promo-type-select");
+    const promoValueInput = document.getElementById("promo-value-input");
+    const promoMinOrderInput = document.getElementById("promo-min-order-input");
+    const promoBranchSelect = document.getElementById("promo-branch-select");
+    const promoExpiresInput = document.getElementById("promo-expires-input");
+    const promoMaxUsesInput = document.getElementById("promo-max-uses-input");
+    const createPromoError = document.getElementById("create-promo-error");
+    const createPromoBtn = document.getElementById("create-promo-btn");
+    const refreshPromosBtn = document.getElementById("refresh-promos-btn");
+    const promosListContainer = document.getElementById("admin-promos-list");
+    let isPromosTabLoaded = false;
+
+    function populatePromoBranchSelect() {
+      if (!promoBranchSelect) return;
+      const prev = promoBranchSelect.value;
+      promoBranchSelect.textContent = "";
+
+      const allOpt = document.createElement("option");
+      allOpt.value = "";
+      allOpt.textContent = "All branches";
+      promoBranchSelect.appendChild(allOpt);
+
+      adminBranches.forEach(function (b) {
+        const opt = document.createElement("option");
+        opt.value = String(b.id);
+        const name = String(b.name || "").trim();
+        const city = String(b.city || "").trim();
+        opt.textContent = city ? `${name} (${city})` : name;
+        promoBranchSelect.appendChild(opt);
+      });
+
+      if (prev && branchById.has(prev)) {
+        promoBranchSelect.value = prev;
+      } else {
+        promoBranchSelect.value = "";
+      }
+    }
+
+    function setCreatePromoError(message) {
+      if (!createPromoError) return;
+      if (message) {
+        createPromoError.textContent = message;
+        createPromoError.hidden = false;
+      } else {
+        createPromoError.textContent = "";
+        createPromoError.hidden = true;
+      }
+    }
+
+    async function loadPromosTab(force) {
+      if (currentUserRole !== "admin") return;
+      if (!promosListContainer) return;
+
+      populatePromoBranchSelect();
+
+      if (!isStoreSettingsLoaded) {
+        await loadStoreSettings();
+      } else {
+        updatePromoEnabledUI(String(storeSettings.promo_enabled || "").trim() === "true");
+      }
+
+      if (isPromosTabLoaded && !force) return;
+
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      promosListContainer.setAttribute("aria-busy", "true");
+      if (!isPromosTabLoaded) {
+        promosListContainer.textContent = "";
+        promosListContainer.appendChild(makeElement("p", "text-muted", "Loading promo codes…"));
+      }
+
+      try {
+        const { data, error } = await db
+          .from("promo_codes")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (error) throw error;
+
+        isPromosTabLoaded = true;
+        renderPromosList(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error("Could not load promo codes:", err);
+        isPromosTabLoaded = false;
+        promosListContainer.textContent = "";
+        promosListContainer.appendChild(
+          makeElement("p", "text-muted", err.message || "Could not load promo codes.")
+        );
+      } finally {
+        promosListContainer.setAttribute("aria-busy", "false");
+      }
+    }
+
+    function renderPromosList(promos) {
+      if (!promosListContainer) return;
+      promosListContainer.textContent = "";
+
+      if (promos.length === 0) {
+        promosListContainer.appendChild(
+          makeElement("p", "text-muted", "No promo codes created yet.")
+        );
+        return;
+      }
+
+      const wrap = makeElement("div", "admin-table-wrap");
+      const table = makeElement("table", "admin-table");
+
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      ["Code", "Discount", "Min Order", "Branch", "Expiry", "Uses", "Active"].forEach(function (
+        label
+      ) {
+        headRow.appendChild(makeElement("th", "", label));
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+
+      promos.forEach(function (promo) {
+        const tr = document.createElement("tr");
+
+        const codeTd = document.createElement("td");
+        codeTd.appendChild(makeElement("strong", "", String(promo.code || "")));
+        tr.appendChild(codeTd);
+
+        const discountText =
+          promo.type === "percent"
+            ? `${Number(promo.value) || 0}%`
+            : formatOrderMoney(promo.value || 0);
+        tr.appendChild(makeElement("td", "", discountText));
+
+        const minOrderNum = Number(promo.min_order) || 0;
+        tr.appendChild(
+          makeElement("td", "", minOrderNum > 0 ? formatOrderMoney(minOrderNum) : "None")
+        );
+
+        let branchText = "All branches";
+        if (promo.branch_id != null) {
+          const b = branchById.get(String(promo.branch_id));
+          branchText = b ? String(b.name || "").trim() : `Branch #${promo.branch_id}`;
+        }
+        tr.appendChild(makeElement("td", "", branchText));
+
+        let expiryText = "Never";
+        if (promo.expires_at) {
+          const d = new Date(promo.expires_at);
+          expiryText = Number.isNaN(d.getTime())
+            ? String(promo.expires_at)
+            : d.toLocaleString("en-PK", { dateStyle: "medium", timeStyle: "short" });
+        }
+        tr.appendChild(makeElement("td", "", expiryText));
+
+        const usedCount = Number(promo.used_count) || 0;
+        const maxUsesText = promo.max_uses != null ? String(promo.max_uses) : "unlimited";
+        tr.appendChild(makeElement("td", "", `${usedCount} / ${maxUsesText}`));
+
+        const activeTd = document.createElement("td");
+        const switchLabel = document.createElement("label");
+        switchLabel.className = "switch";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.setAttribute("role", "switch");
+        checkbox.setAttribute("aria-label", `Active status for ${String(promo.code || "promo")}`);
+        checkbox.checked = promo.is_active !== false;
+
+        checkbox.addEventListener("change", async function () {
+          const nextActive = checkbox.checked;
+          const db = getSupabaseClient();
+          if (!db) {
+            checkbox.checked = !nextActive;
+            return;
+          }
+          checkbox.disabled = true;
+          try {
+            const { error } = await db
+              .from("promo_codes")
+              .update({ is_active: nextActive })
+              .eq("id", promo.id);
+            if (error) throw error;
+            promo.is_active = nextActive;
+            showToast(
+              `${String(promo.code || "Promo")} ${nextActive ? "activated" : "deactivated"}.`,
+              "success"
+            );
+          } catch (err) {
+            console.error("Could not update promo status:", err);
+            checkbox.checked = !nextActive;
+            showToast(err.message || "Could not update promo code.", "error");
+          } finally {
+            checkbox.disabled = false;
+          }
+        });
+
+        const track = makeElement("span", "switch-track");
+        track.appendChild(makeElement("span", "switch-thumb"));
+        switchLabel.appendChild(checkbox);
+        switchLabel.appendChild(track);
+        activeTd.appendChild(switchLabel);
+        tr.appendChild(activeTd);
+
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      promosListContainer.appendChild(wrap);
+    }
+
+    if (promoCodeInput) {
+      promoCodeInput.addEventListener("input", function () {
+        const pos = promoCodeInput.selectionStart;
+        promoCodeInput.value = promoCodeInput.value.toUpperCase();
+        if (pos !== null) {
+          try {
+            promoCodeInput.setSelectionRange(pos, pos);
+          } catch (_) {
+            /* ignore */
+          }
+        }
+      });
+    }
+
+    if (createPromoForm) {
+      createPromoForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (currentUserRole !== "admin") return;
+        setCreatePromoError("");
+
+        const code = promoCodeInput ? promoCodeInput.value.trim().toUpperCase() : "";
+        if (!/^[A-Z0-9_-]{3,30}$/.test(code)) {
+          setCreatePromoError(
+            "Code must be 3 to 30 characters using letters, numbers, _ or - only."
+          );
+          return;
+        }
+
+        const type = promoTypeSelect ? promoTypeSelect.value : "percent";
+        if (type !== "percent" && type !== "fixed") {
+          setCreatePromoError("Please select a valid discount type.");
+          return;
+        }
+
+        const rawValue = promoValueInput ? promoValueInput.value.trim() : "";
+        const valueNum = Number(rawValue);
+        if (!rawValue || !Number.isInteger(valueNum) || valueNum < 1) {
+          setCreatePromoError("Value must be a whole number of at least 1.");
+          return;
+        }
+        if (type === "percent" && valueNum > 100) {
+          setCreatePromoError("Percent discount must be between 1 and 100.");
+          return;
+        }
+
+        const rawMinOrder = promoMinOrderInput ? promoMinOrderInput.value.trim() : "0";
+        const minOrderNum = rawMinOrder === "" ? 0 : Number(rawMinOrder);
+        if (!Number.isInteger(minOrderNum) || minOrderNum < 0) {
+          setCreatePromoError("Minimum order must be 0 or greater.");
+          return;
+        }
+
+        const rawBranch = promoBranchSelect ? promoBranchSelect.value.trim() : "";
+        const branchIdVal = rawBranch ? Number(rawBranch) : null;
+        if (rawBranch && (!Number.isInteger(branchIdVal) || branchIdVal <= 0)) {
+          setCreatePromoError("Please select a valid branch.");
+          return;
+        }
+
+        const rawExpires = promoExpiresInput ? promoExpiresInput.value.trim() : "";
+        let expiresAtVal = null;
+        if (rawExpires) {
+          const parsedDate = new Date(rawExpires);
+          if (Number.isNaN(parsedDate.getTime())) {
+            setCreatePromoError("Please enter a valid expiry date and time.");
+            return;
+          }
+          expiresAtVal = parsedDate.toISOString();
+        }
+
+        const rawMaxUses = promoMaxUsesInput ? promoMaxUsesInput.value.trim() : "";
+        let maxUsesVal = null;
+        if (rawMaxUses !== "") {
+          const parsedMax = Number(rawMaxUses);
+          if (!Number.isInteger(parsedMax) || parsedMax < 1) {
+            setCreatePromoError("Max uses must be at least 1.");
+            return;
+          }
+          maxUsesVal = parsedMax;
+        }
+
+        const db = getSupabaseClient();
+        if (!db) {
+          setCreatePromoError("Database client is not available.");
+          return;
+        }
+
+        if (createPromoBtn) {
+          createPromoBtn.disabled = true;
+          createPromoBtn.textContent = "Creating…";
+        }
+
+        try {
+          const { error } = await db.from("promo_codes").insert({
+            code,
+            type,
+            value: valueNum,
+            min_order: minOrderNum,
+            branch_id: branchIdVal,
+            expires_at: expiresAtVal,
+            max_uses: maxUsesVal,
+            is_active: true,
+          });
+
+          if (error) {
+            if (error.code === "23505") {
+              setCreatePromoError("That code already exists.");
+              return;
+            }
+            throw error;
+          }
+
+          createPromoForm.reset();
+          if (promoMinOrderInput) promoMinOrderInput.value = "0";
+          showToast("Promo code created.", "success");
+          await loadPromosTab(true);
+        } catch (err) {
+          console.error("Could not create promo code:", err);
+          setCreatePromoError(err.message || "Could not create promo code.");
+        } finally {
+          if (createPromoBtn) {
+            createPromoBtn.disabled = false;
+            createPromoBtn.textContent = "Create Promo Code";
+          }
+        }
+      });
+    }
+
+    if (refreshPromosBtn) {
+      refreshPromosBtn.addEventListener("click", function () {
+        loadPromosTab(true);
       });
     }
   }

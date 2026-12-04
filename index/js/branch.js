@@ -10,6 +10,7 @@
   let allBranches = [];
   let multiMode = false;
   let globalAccepting = true;
+  let promoEnabled = false;
   const changeListeners = new Set();
 
   let modalEl = null;
@@ -29,7 +30,7 @@
         client
           .from("settings")
           .select("key, value")
-          .in("key", ["branch_mode", "default_branch_id", "accepting_orders"]),
+          .in("key", ["branch_mode", "default_branch_id", "accepting_orders", "promo_enabled"]),
         client
           .from("branches")
           .select(
@@ -56,6 +57,7 @@
       // If settings lookup failed, fail open (server still enforces it).
       if (!settingsRes.error) {
         globalAccepting = settingsMap.accepting_orders === "true";
+        promoEnabled = settingsMap.promo_enabled === "true";
       }
 
       allBranches =
@@ -454,6 +456,7 @@
       return () => changeListeners.delete(cb);
     },
     getGlobalAccepting: () => globalAccepting,
+    isPromoEnabled: () => promoEnabled,
     getEffectiveMenu,
   };
 })();

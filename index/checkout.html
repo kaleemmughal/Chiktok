@@ -114,9 +114,19 @@
           <aside class="checkout-summary" id="summary">
             <h2>Order Summary</h2>
             <ul class="summary-list" id="summaryList"></ul>
+            <div class="promo-box" id="promoBox" hidden>
+              <label for="promoInput">Promo code</label>
+              <div class="promo-row">
+                <input type="text" id="promoInput" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <button type="button" class="btn btn-ghost" id="promoApplyBtn">Apply</button>
+              </div>
+              <p id="promoMessage" class="promo-message" role="status" aria-live="polite"></p>
+              <button type="button" class="link-btn" id="promoRemoveBtn" hidden>Remove</button>
+            </div>
             <div class="summary-totals">
               <div><span>Subtotal</span><span id="summarySubtotal">Rs 0</span></div>
               <div><span>Delivery fee</span><span id="summaryFee">Rs 0</span></div>
+              <div id="summaryDiscountRow" class="summary-discount" hidden><span id="summaryDiscountLabel">Discount</span><span id="summaryDiscount">-Rs 0</span></div>
               <div class="summary-total"><span>Total</span><span id="summaryTotal">Rs 0</span></div>
             </div>
             <p class="summary-note">Pay on delivery / pickup · No online payment required</p>

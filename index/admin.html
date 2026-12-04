@@ -142,6 +142,17 @@
             aria-controls="admin-panel-branches"
             tabindex="-1"
           >Branches &amp; Mode</button>
+          <button
+            type="button"
+            class="admin-tab"
+            id="tab-promos"
+            data-admin-tab="promos"
+            role="tab"
+            aria-selected="false"
+            aria-controls="admin-panel-promos"
+            tabindex="-1"
+            hidden
+          >Promo Codes</button>
         </nav>
 
         <!-- Dashboard tab -->
@@ -367,6 +378,31 @@
             </div>
           </div>
 
+          <div class="admin-card store-master-card" id="promo-settings-card" hidden>
+            <div class="store-master-info">
+              <span class="store-master-icon" aria-hidden="true">🏷️</span>
+              <div>
+                <h2>Enable promo codes</h2>
+                <p id="promo-enabled-help">
+                  When off, the promo box is hidden at checkout and codes are refused.
+                </p>
+              </div>
+            </div>
+            <div class="store-master-control">
+              <span id="promo-enabled-label" class="store-status-label">Off</span>
+              <label class="switch switch--lg" for="setting-promo-enabled">
+                <input
+                  id="setting-promo-enabled"
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Enable promo codes"
+                  aria-describedby="promo-enabled-help"
+                />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+          </div>
+
           <p class="admin-section-subtitle store-settings-note">
             Delivery fees, zones and opening hours are set per branch in Branches &amp; Mode.
           </p>
@@ -436,6 +472,131 @@
             </div>
             <div id="admin-branches-list" class="menu-manager-list" aria-live="polite" aria-busy="false">
               <p class="text-muted">Loading branches…</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Promo Codes tab (Admin-only) -->
+        <div
+          class="admin-tab-panel"
+          id="admin-panel-promos"
+          data-admin-panel="promos"
+          role="tabpanel"
+          aria-labelledby="tab-promos"
+          hidden
+        >
+          <div id="promo-disabled-warning" class="promo-admin-warning" role="status" hidden>
+            Promo codes are switched off. Customers will not see the promo box.
+          </div>
+
+          <div class="admin-card">
+            <div class="admin-card-header">
+              <div class="admin-card-heading">
+                <h2>Create Promo Code</h2>
+                <p class="admin-section-subtitle">Create a discount code for checkout.</p>
+              </div>
+            </div>
+
+            <form id="create-promo-form" novalidate>
+              <div class="admin-form-grid">
+                <div class="field">
+                  <label for="promo-code-input">Code</label>
+                  <input
+                    id="promo-code-input"
+                    name="code"
+                    type="text"
+                    maxlength="30"
+                    placeholder="e.g. DERA10"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    required
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="promo-type-select">Type</label>
+                  <select id="promo-type-select" name="type">
+                    <option value="percent">Percent (%)</option>
+                    <option value="fixed">Fixed (Rs)</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="promo-value-input">Value</label>
+                  <input
+                    id="promo-value-input"
+                    name="value"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    placeholder="10"
+                    required
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="promo-min-order-input">Minimum Order (Rs)</label>
+                  <input
+                    id="promo-min-order-input"
+                    name="min_order"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    value="0"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="promo-branch-select">Branch</label>
+                  <select id="promo-branch-select" name="branch_id">
+                    <option value="">All branches</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="promo-expires-input">Expiry Date &amp; Time <span class="optional">(optional)</span></label>
+                  <input
+                    id="promo-expires-input"
+                    name="expires_at"
+                    type="datetime-local"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="promo-max-uses-input">Max Uses <span class="optional">(optional)</span></label>
+                  <input
+                    id="promo-max-uses-input"
+                    name="max_uses"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    placeholder="Unlimited"
+                  />
+                </div>
+              </div>
+
+              <div id="create-promo-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
+
+              <div class="admin-form-actions">
+                <button type="submit" class="btn btn-primary" id="create-promo-btn">Create Promo Code</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="admin-card">
+            <div class="admin-card-header">
+              <div class="admin-card-heading">
+                <h2>Promo Codes</h2>
+                <p class="admin-section-subtitle">Deactivate codes with the Active switch; usage history is preserved.</p>
+              </div>
+              <button type="button" id="refresh-promos-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+            </div>
+            <div id="admin-promos-list" aria-live="polite" aria-busy="false">
+              <p class="text-muted">Loading promo codes…</p>
             </div>
           </div>
         </div>

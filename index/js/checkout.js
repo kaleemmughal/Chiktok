@@ -23,6 +23,9 @@ let branchMarker = null;
 let zoneCircle = null;
 let mapInitialized = false;
 let mapResizeBound = false;
+let appliedPromo = null; // { code, discount }
+let promoCheckSeq = 0;
+let promoRevalidateTimer = null;
 
 const form = document.getElementById("checkoutForm");
 
@@ -58,6 +61,7 @@ async function init() {
         menu = await getEffectiveMenu(branch ? branch.id : null);
         computeTotals();
         renderSummary();
+        schedulePromoRevalidation();
       } catch (err) {
         console.error("Failed to refresh checkout for branch:", err);
       }
@@ -78,6 +82,7 @@ async function init() {
     computeTotals();
     renderBranchInfo();
     renderSummary();
+    initPromoUI();
     bindOrderType();
     bindSummaryEvents();
     bindForm();
@@ -430,7 +435,8 @@ function computeTotals() {
     deliveryFee = 0;
   }
 
-  total = subtotal + deliveryFee;
+  const discount = isPromoEnabled() && appliedPromo ? Number(appliedPromo.discount) || 0 : 0;
+  total = Math.max(0, subtotal - discount) + deliveryFee;
 }
 
 /* ---------- Render ---------- */
@@ -471,6 +477,21 @@ function renderSummary() {
 
   document.getElementById("summarySubtotal").textContent = formatPrice(subtotal);
   document.getElementById("summaryFee").textContent = feeText;
+
+  const discount = isPromoEnabled() && appliedPromo ? Number(appliedPromo.discount) || 0 : 0;
+  const discountRow = document.getElementById("summaryDiscountRow");
+  const discountLabel = document.getElementById("summaryDiscountLabel");
+  const discountEl = document.getElementById("summaryDiscount");
+  if (discountRow && discountLabel && discountEl) {
+    if (discount > 0 && appliedPromo) {
+      discountLabel.textContent = `Discount (${appliedPromo.code})`;
+      discountEl.textContent = `-${formatPrice(discount)}`;
+      discountRow.hidden = false;
+    } else {
+      discountRow.hidden = true;
+    }
+  }
+
   document.getElementById("summaryTotal").textContent = formatPrice(total);
   document.getElementById("placeOrderTotal").textContent = formatPrice(total);
   renderZoneStatus(activeBranch);
@@ -589,7 +610,197 @@ function bindSummaryEvents() {
     }
     computeTotals();
     renderSummary();
+    schedulePromoRevalidation();
   });
+}
+
+/* ---------- Promo code UI ---------- */
+function isPromoEnabled() {
+  return Boolean(
+    window.BranchStore &&
+      typeof BranchStore.isPromoEnabled === "function" &&
+      BranchStore.isPromoEnabled()
+  );
+}
+
+function setPromoMessage(text, variant) {
+  const msgEl = document.getElementById("promoMessage");
+  if (!msgEl) return;
+  msgEl.textContent = text || "";
+  msgEl.classList.remove("is-success", "is-error");
+  if (variant === "success") msgEl.classList.add("is-success");
+  if (variant === "error") msgEl.classList.add("is-error");
+}
+
+function clearAppliedPromoState(clearInput) {
+  appliedPromo = null;
+  if (promoRevalidateTimer) {
+    clearTimeout(promoRevalidateTimer);
+    promoRevalidateTimer = null;
+  }
+  promoCheckSeq += 1;
+
+  const inputEl = document.getElementById("promoInput");
+  const removeBtn = document.getElementById("promoRemoveBtn");
+  if (inputEl) {
+    inputEl.readOnly = false;
+    if (clearInput) inputEl.value = "";
+  }
+  if (removeBtn) removeBtn.hidden = true;
+}
+
+function initPromoUI() {
+  if (!isPromoEnabled()) return;
+
+  const box = document.getElementById("promoBox");
+  const inputEl = document.getElementById("promoInput");
+  const applyBtn = document.getElementById("promoApplyBtn");
+  const removeBtn = document.getElementById("promoRemoveBtn");
+  if (!box || !inputEl || !applyBtn || !removeBtn) return;
+
+  box.hidden = false;
+
+  applyBtn.addEventListener("click", async () => {
+    const code = inputEl.value.trim().toUpperCase();
+    inputEl.value = code;
+
+    if (!code) {
+      appliedPromo = null;
+      setPromoMessage("Please enter a promo code.", "error");
+      computeTotals();
+      renderSummary();
+      return;
+    }
+
+    const activeBranch =
+      window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+        ? BranchStore.getActiveBranch()
+        : null;
+    if (!activeBranch || !activeBranch.id) {
+      appliedPromo = null;
+      setPromoMessage("Please select a branch first.", "error");
+      computeTotals();
+      renderSummary();
+      return;
+    }
+
+    if (promoRevalidateTimer) {
+      clearTimeout(promoRevalidateTimer);
+      promoRevalidateTimer = null;
+    }
+    const reqSeq = ++promoCheckSeq;
+    applyBtn.disabled = true;
+
+    try {
+      const res = await fetch("/api/check-promo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          code,
+          subtotal,
+          branch_id: activeBranch.id,
+        }),
+      });
+      const data = await readJson(res);
+      if (reqSeq !== promoCheckSeq) return;
+
+      if (res.ok && data && data.valid) {
+        appliedPromo = { code: data.code, discount: data.discount };
+        setPromoMessage(
+          `Code ${data.code} applied. You save ${formatPrice(data.discount)}.`,
+          "success"
+        );
+        inputEl.readOnly = true;
+        removeBtn.hidden = false;
+      } else {
+        appliedPromo = null;
+        setPromoMessage(data?.error || "Could not apply promo code.", "error");
+      }
+      computeTotals();
+      renderSummary();
+    } catch (err) {
+      if (reqSeq !== promoCheckSeq) return;
+      console.error("Promo check failed:", err);
+      appliedPromo = null;
+      setPromoMessage(
+        "Could not check the promo code right now. Please try again.",
+        "error"
+      );
+      computeTotals();
+      renderSummary();
+    } finally {
+      applyBtn.disabled = false;
+    }
+  });
+
+  removeBtn.addEventListener("click", () => {
+    clearAppliedPromoState(true);
+    setPromoMessage("", "");
+    computeTotals();
+    renderSummary();
+  });
+}
+
+function schedulePromoRevalidation() {
+  if (!isPromoEnabled() || !appliedPromo) return;
+  if (promoRevalidateTimer) clearTimeout(promoRevalidateTimer);
+  const codeToCheck = appliedPromo.code;
+  promoRevalidateTimer = setTimeout(() => {
+    revalidateAppliedPromo(codeToCheck);
+  }, 300);
+}
+
+async function revalidateAppliedPromo(codeToCheck) {
+  if (!isPromoEnabled() || !appliedPromo || appliedPromo.code !== codeToCheck) return;
+
+  const activeBranch =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+  if (!activeBranch || !activeBranch.id) {
+    clearAppliedPromoState(false);
+    setPromoMessage("Please select a branch first.", "error");
+    computeTotals();
+    renderSummary();
+    return;
+  }
+
+  const reqSeq = ++promoCheckSeq;
+  try {
+    const res = await fetch("/api/check-promo", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        code: codeToCheck,
+        subtotal,
+        branch_id: activeBranch.id,
+      }),
+    });
+    const data = await readJson(res);
+    if (reqSeq !== promoCheckSeq || !appliedPromo) return;
+
+    if (res.ok && data && data.valid) {
+      appliedPromo = { code: data.code, discount: data.discount };
+      setPromoMessage(
+        `Code ${data.code} applied. You save ${formatPrice(data.discount)}.`,
+        "success"
+      );
+    } else {
+      clearAppliedPromoState(false);
+      setPromoMessage(data?.error || "Promo code is no longer valid.", "error");
+    }
+    computeTotals();
+    renderSummary();
+  } catch (err) {
+    if (reqSeq !== promoCheckSeq) return;
+    console.error("Promo revalidation failed:", err);
+  }
 }
 
 function bindOrderType() {
@@ -967,6 +1178,7 @@ async function placeOrder() {
     ...(orderType === "delivery" && deliveryPin
       ? { lat: deliveryPin.lat, lng: deliveryPin.lng }
       : {}),
+    ...(isPromoEnabled() && appliedPromo ? { promo_code: appliedPromo.code } : {}),
   };
 
   let redirecting = false;
@@ -1034,6 +1246,15 @@ async function placeOrder() {
     }
 
     if (!res.ok) {
+      if (res.status === 400 && data?.code === "promo_invalid" && isPromoEnabled()) {
+        clearAppliedPromoState(false);
+        setPromoMessage(data.error || "Promo code is not valid.", "error");
+        computeTotals();
+        renderSummary();
+        const promoBox = document.getElementById("promoBox");
+        if (promoBox) promoBox.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
       const message =
         data?.error ||
         `We couldn't place your order (server error ${res.status}). Please try again.`;
@@ -1084,6 +1305,8 @@ async function placeOrder() {
       isSubmitting = false;
       btn.removeAttribute("aria-busy");
       btn.innerHTML = originalLabel;
+      const totalSpan = document.getElementById("placeOrderTotal");
+      if (totalSpan) totalSpan.textContent = formatPrice(total);
       updatePlaceOrderButton();
     }
   }

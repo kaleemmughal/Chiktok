@@ -179,9 +179,9 @@ export async function onRequestPost(context) {
     userId = user.id;
   }
 
-  // 4. Fetch store settings (accepting_orders, branch_mode, default_branch_id)
+  // 4. Fetch store settings (accepting_orders, branch_mode, default_branch_id, promo_enabled)
   const settingsRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/settings?key=in.(accepting_orders,branch_mode,default_branch_id)&select=key,value`,
+    `${env.SUPABASE_URL}/rest/v1/settings?key=in.(accepting_orders,branch_mode,default_branch_id,promo_enabled)&select=key,value`,
     {
       headers: {
         apikey: env.SUPABASE_SECRET_KEY,
@@ -211,6 +211,21 @@ export async function onRequestPost(context) {
   if (settingsMap.accepting_orders !== "true") {
     return Response.json(
       { error: "Sorry, we are currently closed and not accepting orders right now." },
+      { status: 400 }
+    );
+  }
+
+  // Optional promo code validation (ignore body.discount and body.total completely)
+  const promoCodeRaw = typeof body.promo_code === "string" ? body.promo_code.trim() : "";
+  if (promoCodeRaw.length > 40) {
+    return Response.json(
+      { error: "Invalid promo code.", code: "promo_invalid" },
+      { status: 400 }
+    );
+  }
+  if (promoCodeRaw && settingsMap.promo_enabled !== "true") {
+    return Response.json(
+      { error: "Promo codes are not available.", code: "promo_invalid" },
       { status: 400 }
     );
   }
@@ -395,7 +410,91 @@ export async function onRequestPost(context) {
     }
   }
 
-  const discount = 0;     // Day 26 upgrades this to server-verified promo discount
+  let discount = 0;
+  let appliedPromo = null;
+  if (promoCodeRaw) {
+    let promoRes;
+    try {
+      promoRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/apply_promo`, {
+        method: "POST",
+        headers: {
+          apikey: env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          p_code: promoCodeRaw,
+          p_subtotal: subtotal,
+          p_branch_id: branch.id,
+          p_redeem: true
+        })
+      });
+    } catch (err) {
+      console.error("apply_promo RPC failed:", err?.message || err);
+      return Response.json(
+        { error: "Could not apply the promo code. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    if (!promoRes.ok) {
+      console.error("apply_promo RPC error:", promoRes.status, await promoRes.text().catch(() => ""));
+      return Response.json(
+        { error: "Could not apply the promo code. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    let promoResult;
+    try {
+      promoResult = await promoRes.json();
+    } catch (err) {
+      console.error("apply_promo RPC invalid JSON:", err?.message || err);
+      return Response.json(
+        { error: "Could not apply the promo code. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    if (!promoResult || typeof promoResult !== "object") {
+      console.error("apply_promo RPC returned unexpected payload");
+      return Response.json(
+        { error: "Could not apply the promo code. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    if (!promoResult.valid) {
+      return Response.json(
+        { error: promoResult.reason || "Invalid promo code.", code: "promo_invalid" },
+        { status: 400 }
+      );
+    }
+
+    discount = promoResult.discount;
+    appliedPromo = promoResult.code;
+  }
+
+  async function releasePromo() {
+    if (!appliedPromo) return;
+    try {
+      const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/release_promo`, {
+        method: "POST",
+        headers: {
+          apikey: env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ p_code: appliedPromo })
+      });
+      if (!res.ok) {
+        console.error("release_promo RPC error:", res.status, await res.text().catch(() => ""));
+      }
+    } catch (err) {
+      console.error("release_promo RPC failed:", err?.message || err);
+    }
+  }
+
   const tax = 0;
   const total = subtotal + delivery_fee + tax - discount;
 
@@ -424,6 +523,7 @@ export async function onRequestPost(context) {
       distance_km,
       tax,
       discount,
+      promo_code: appliedPromo,
       total,
       status: "received"
     })
@@ -432,6 +532,7 @@ export async function onRequestPost(context) {
   if (!orderRes.ok) {
     const errText = await orderRes.text();
     console.error("Order insert failed:", errText);
+    await releasePromo();
     return Response.json({ error: "Could not save order." }, { status: 500 });
   }
 
@@ -463,6 +564,7 @@ export async function onRequestPost(context) {
         Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
       }
     });
+    await releasePromo();
     return Response.json({ error: "Could not save order items." }, { status: 500 });
   }
 
@@ -476,6 +578,8 @@ export async function onRequestPost(context) {
       delivery_fee: createdOrder.delivery_fee ?? delivery_fee,
       distance_km:
         createdOrder.distance_km !== undefined ? createdOrder.distance_km : distance_km,
+      discount: createdOrder.discount ?? discount,
+      promo_code: createdOrder.promo_code ?? appliedPromo,
       branch_id: branch.id,
       branch_name: branch.name
     },
