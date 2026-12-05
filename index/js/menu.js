@@ -27,6 +27,7 @@ async function init() {
         menu = await getEffectiveMenu(branch ? branch.id : null);
         renderMenu();
         renderCartDrawer();
+        updateAnnounceBar();
       } catch (err) {
         console.error("Failed to refresh menu for branch:", err);
       }
@@ -37,6 +38,7 @@ async function init() {
     renderCategories();
     renderMenu();
     renderCartDrawer();
+    updateAnnounceBar();
   } catch (err) {
     console.error("Failed to load menu from Supabase:", err);
     const detail = err?.message || (typeof err === "string" ? err : "");
@@ -52,6 +54,26 @@ async function init() {
 }
 
 /* ---------- Store open/closed status ---------- */
+function updateAnnounceBar() {
+  const bar = document.querySelector("[data-announce]");
+  if (!bar) return;
+
+  const b =
+    window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+      ? BranchStore.getActiveBranch()
+      : null;
+
+  if (b && b.free_delivery_enabled === true && Number.isFinite(Number(b.free_delivery_over))) {
+    bar.textContent = "🔥 Free delivery on orders over " + formatPrice(b.free_delivery_over);
+    bar.hidden = false;
+    document.documentElement.style.setProperty("--announce-h", "36px");
+  } else {
+    bar.hidden = true;
+    bar.textContent = "";
+    document.documentElement.style.setProperty("--announce-h", "0px");
+  }
+}
+
 function applyStoreStatus() {
   const activeBranch =
     window.BranchStore && typeof BranchStore.getActiveBranch === "function"

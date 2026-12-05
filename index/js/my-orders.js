@@ -35,7 +35,7 @@
 
     const ctx = await DeraAuth.getSignedInProfile();
     if (!ctx) {
-      window.location.replace("login.html?redirect=my-orders.html");
+      window.location.replace("login.html?redirect=profile.html");
       return;
     }
     currentUser = ctx.user;

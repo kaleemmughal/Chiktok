@@ -80,5 +80,27 @@ function renderConfirmation({ orderNumber, token }) {
         ${trackAction}
         <a href="index.html" class="btn btn-ghost">Back to Menu</a>
       </div>
+
+      <div class="confirm-signup-card" id="confirmSignupCard" hidden>
+        <p>Create an account to keep your order history and saved addresses for next time. Orders placed as a guest are not added to a new account.</p>
+        <a class="btn btn-ghost" href="login.html?mode=signup&amp;redirect=index.html">Create account</a>
+      </div>
     </div>`;
+
+  maybeShowGuestSignup();
+}
+
+async function maybeShowGuestSignup() {
+  const card = document.getElementById("confirmSignupCard");
+  if (!card) return;
+  if (!window.DeraAuth || typeof window.DeraAuth.getSignedInProfile !== "function") {
+    card.hidden = false;
+    return;
+  }
+  try {
+    const ctx = await window.DeraAuth.getSignedInProfile();
+    card.hidden = Boolean(ctx);
+  } catch (e) {
+    card.hidden = false;
+  }
 }

@@ -137,16 +137,68 @@
     return "login.html?redirect=" + encodeURIComponent(here);
   }
 
+  function signupHref() {
+    const path = window.location.pathname || "/index.html";
+    if (/\/login\.html?$/i.test(path)) return "login.html?mode=signup";
+
+    const here = path + window.location.search + window.location.hash;
+    return "login.html?mode=signup&redirect=" + encodeURIComponent(here);
+  }
+
+  function accountMenuMarkup(label, ariaLabel, items) {
+    return (
+      '<div class="account-menu" data-account-menu>' +
+        '<button type="button" class="account-trigger" id="accountTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="accountDropdown" aria-label="' + escapeValue(ariaLabel) + '">' +
+          '<svg class="account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>' +
+            '<circle cx="12" cy="7" r="4"></circle>' +
+          "</svg>" +
+          '<span class="account-label">' + escapeValue(label) + "</span>" +
+          '<svg class="account-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<polyline points="6 9 12 15 18 9"></polyline>' +
+          "</svg>" +
+        "</button>" +
+        '<div class="account-dropdown" id="accountDropdown" role="menu" aria-labelledby="accountTrigger" hidden>' +
+          items +
+        "</div>" +
+      "</div>"
+    );
+  }
+
+  function lastOrderTrackHref() {
+    try {
+      const key = typeof ORDER_KEY === "string" ? ORDER_KEY : "dera-karahi-order";
+      const raw = localStorage.getItem(key);
+      if (!raw) return "";
+      const parsed = JSON.parse(raw);
+      const token =
+        parsed && typeof parsed.tracking_token === "string"
+          ? parsed.tracking_token.trim()
+          : "";
+      if (!/^[0-9a-f-]{36}$/i.test(token)) return "";
+      return "track.html?token=" + encodeURIComponent(token);
+    } catch (e) {
+      return "";
+    }
+  }
+
   function loggedOutMarkup() {
-    return '<a class="auth-link" href="' + escapeValue(loginHref()) + '">Login / Sign Up</a>';
+    const trackHref = lastOrderTrackHref();
+    const items =
+      '<a role="menuitem" class="account-item" href="' + escapeValue(loginHref()) + '">Sign in</a>' +
+      '<a role="menuitem" class="account-item" href="' + escapeValue(signupHref()) + '">Sign up</a>' +
+      (trackHref
+        ? '<a role="menuitem" class="account-item" href="' + escapeValue(trackHref) + '">Track my last order</a>'
+        : "");
+    return accountMenuMarkup("My Account", "My Account", items);
   }
 
   function loggedInMarkup(name) {
-    return (
-      '<span class="auth-greeting">Hi, ' + escapeValue(name) + "</span>" +
-      '<a class="auth-link" href="my-orders.html">My Orders</a>' +
-      '<button type="button" class="auth-logout" data-auth-logout>Logout</button>'
-    );
+    const label = name && name !== "there" ? name : "My Account";
+    const items =
+      '<a role="menuitem" class="account-item" href="profile.html">My Profile</a>' +
+      '<button type="button" role="menuitem" class="account-item account-item--logout" data-auth-logout>Log out</button>';
+    return accountMenuMarkup(label, "Account menu", items);
   }
 
   async function renderAuthNav(session) {
@@ -190,7 +242,13 @@
     await renderAuthNav(session);
 
     supabase.auth.onAuthStateChange(function (event, nextSession) {
-      if (event === "SIGNED_OUT") profileCache.clear();
+      if (event === "SIGNED_OUT") {
+        profileCache.clear();
+        if (document.body && document.body.hasAttribute("data-requires-auth")) {
+          window.location.replace("index.html");
+          return;
+        }
+      }
       // Never await Supabase calls directly inside this callback (deadlock risk).
       window.setTimeout(function () {
         renderAuthNav(nextSession);
@@ -538,6 +596,11 @@
 
       profileCache.clear();
 
+      if (document.body && document.body.hasAttribute("data-requires-auth")) {
+        window.location.replace("index.html");
+        return;
+      }
+
       const nav = document.querySelector("[data-auth-nav]");
       if (nav) {
         nav.dataset.authUserId = "";
@@ -557,6 +620,89 @@
       if (!errorEl) return;
       errorEl.textContent = message;
       errorEl.hidden = false;
+    }
+  });
+
+  /* ---------- Account dropdown (delegated so innerHTML re-renders stay wired) ---------- */
+  function closeAccountMenus(returnFocus) {
+    document.querySelectorAll("[data-account-menu]").forEach(function (menu) {
+      const trigger = menu.querySelector(".account-trigger");
+      const dropdown = menu.querySelector(".account-dropdown");
+      if (dropdown && !dropdown.hidden) {
+        dropdown.hidden = true;
+      }
+      if (trigger) {
+        const wasOpen = trigger.getAttribute("aria-expanded") === "true";
+        trigger.setAttribute("aria-expanded", "false");
+        if (returnFocus && wasOpen) trigger.focus();
+      }
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    const trigger = event.target.closest(".account-trigger");
+    if (trigger) {
+      const menu = trigger.closest("[data-account-menu]");
+      const dropdown = menu && menu.querySelector(".account-dropdown");
+      if (!dropdown) return;
+      const isOpen = trigger.getAttribute("aria-expanded") === "true";
+      closeAccountMenus(false);
+      if (!isOpen) {
+        trigger.setAttribute("aria-expanded", "true");
+        dropdown.hidden = false;
+      }
+      return;
+    }
+
+    if (event.target.closest(".account-dropdown .account-item")) {
+      closeAccountMenus(false);
+      return;
+    }
+
+    if (!event.target.closest("[data-account-menu]")) {
+      closeAccountMenus(false);
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    const trigger = event.target.closest(".account-trigger");
+    if (trigger && event.key === "ArrowDown") {
+      const menu = trigger.closest("[data-account-menu]");
+      const dropdown = menu && menu.querySelector(".account-dropdown");
+      if (!dropdown) return;
+      event.preventDefault();
+      closeAccountMenus(false);
+      trigger.setAttribute("aria-expanded", "true");
+      dropdown.hidden = false;
+      const firstItem = dropdown.querySelector(".account-item");
+      if (firstItem) firstItem.focus();
+      return;
+    }
+
+    const openDropdown = document.querySelector(".account-dropdown:not([hidden])");
+    if (!openDropdown) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAccountMenus(true);
+      return;
+    }
+
+    if (event.key === "Tab") {
+      closeAccountMenus(false);
+      return;
+    }
+
+    if (event.target.closest(".account-dropdown") && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      const items = Array.from(openDropdown.querySelectorAll(".account-item"));
+      if (!items.length) return;
+      event.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      const nextIdx =
+        event.key === "ArrowDown"
+          ? (idx + 1) % items.length
+          : (idx - 1 + items.length) % items.length;
+      items[nextIdx].focus();
     }
   });
 
