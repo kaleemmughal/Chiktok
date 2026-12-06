@@ -129,6 +129,11 @@
 
     let isBranchesTabLoaded = false;
     let isBranchesTabLoading = false;
+
+    // Promo tab state: must be declared up here because hideAdminContent() runs during start-up
+    let isPromosTabLoaded = false;
+    const promosTabBtn = document.getElementById("tab-promos");
+    const promoSettingsCard = document.getElementById("promo-settings-card");
     let adminDefaultBranchId = null;
     let branchSecretsMap = new Map();
 
@@ -2478,7 +2483,6 @@
     const acceptingOrdersToggle = document.getElementById("setting-accepting-orders");
     const acceptingOrdersLabel = document.getElementById("accepting-orders-label");
     const storeMasterCard = document.getElementById("store-master-card");
-    const promoSettingsCard = document.getElementById("promo-settings-card");
     const promoEnabledToggle = document.getElementById("setting-promo-enabled");
     const promoEnabledLabel = document.getElementById("promo-enabled-label");
 
@@ -3467,7 +3471,6 @@
     // ============================================================
     // Promo Codes Tab (Admin-only)
     // ============================================================
-    const promosTabBtn = document.getElementById("tab-promos");
     const promoDisabledWarning = document.getElementById("promo-disabled-warning");
     const createPromoForm = document.getElementById("create-promo-form");
     const promoCodeInput = document.getElementById("promo-code-input");
@@ -3481,7 +3484,6 @@
     const createPromoBtn = document.getElementById("create-promo-btn");
     const refreshPromosBtn = document.getElementById("refresh-promos-btn");
     const promosListContainer = document.getElementById("admin-promos-list");
-    let isPromosTabLoaded = false;
 
     function populatePromoBranchSelect() {
       if (!promoBranchSelect) return;
