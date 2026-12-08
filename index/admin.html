@@ -3,158 +3,187 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin — Dera Karahi</title>
-  <meta name="description" content="Dera Karahi admin dashboard." />
+  <title>Admin POS — Dera Karahi</title>
+  <meta name="description" content="Dera Karahi restaurant management &amp; POS dashboard." />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/admin.css" />
 </head>
 <body>
 
-  <header class="site-header site-header--simple">
-    <div class="container header-main">
-      <a href="index.html" class="brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" class="brand-logo" />
-        <span class="brand-text">
-          <span class="brand-name">Dera Karahi</span>
-          <span class="brand-tag">Desi Karahi &amp; BBQ</span>
-        </span>
-      </a>
-      <a href="index.html" class="btn btn-ghost">← Back to menu</a>
-    </div>
-  </header>
-
-  <main class="page-shell">
-    <div class="container">
-      <!-- Section 1: Login UI (Visible by default) -->
-      <section id="login-section">
-        <div class="admin-login-wrap">
-          <div class="admin-login-card">
-            <div class="admin-login-header">
-              <span class="admin-badge">🔐 Admin Portal</span>
-              <h2>Admin Sign In</h2>
-              <p>Enter your email and password to access the management dashboard.</p>
-            </div>
-
-            <form id="login-form" novalidate>
-              <div class="field">
-                <label for="email">Email</label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  placeholder="admin@derakarahi.pk"
-                  autocomplete="email"
-                  required
-                />
-              </div>
-
-              <div class="field">
-                <label for="password">Password</label>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  placeholder="••••••••"
-                  autocomplete="current-password"
-                  required
-                />
-              </div>
-
-              <button type="submit" class="btn btn-primary btn-block" id="login-button">
-                Log In
-              </button>
-
-              <div id="login-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
-            </form>
-          </div>
+  <!-- Section 1: Login UI (Visible by default) -->
+  <section id="login-section" class="admin-login-shell">
+    <div class="admin-login-card">
+      <div class="admin-login-brand">
+        <img src="assets/logo.svg" alt="Dera Karahi logo" />
+        <div class="admin-login-brand-text">
+          <strong>Dera Karahi</strong>
+          <span>Restaurant POS &amp; Management</span>
         </div>
-      </section>
+      </div>
 
-      <!-- Section 2: Admin Dashboard (Hidden until authenticated) -->
-      <section id="admin-dashboard" hidden>
-        <!-- Realtime Live Orders Banner -->
+      <div class="admin-login-header">
+        <span class="admin-badge">🔐 Admin Portal</span>
+        <h2>Sign in to dashboard</h2>
+        <p>Enter your staff credentials to manage orders, menu, and branches.</p>
+      </div>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="email">Email</label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            placeholder="admin@derakarahi.pk"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            placeholder="••••••••"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-button">
+          Sign In
+        </button>
+
+        <div id="login-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
+      </form>
+    </div>
+
+    <a href="index.html" class="admin-login-back">← Back to storefront menu</a>
+  </section>
+
+  <!-- Section 2: Admin POS Dashboard (Hidden until authenticated) -->
+  <section id="admin-dashboard" class="pos-shell" hidden>
+    <!-- Left POS Sidebar -->
+    <aside class="pos-sidebar" aria-label="Admin navigation">
+      <div class="pos-sidebar-brand">
+        <img src="assets/logo.svg" alt="Dera Karahi logo" />
+        <div>
+          <div class="pos-sidebar-brand-name">Dera Karahi</div>
+          <div class="pos-sidebar-brand-sub">POS Console</div>
+        </div>
+      </div>
+
+      <nav class="admin-tabs" role="tablist" aria-label="Admin sections">
+        <button
+          type="button"
+          class="admin-tab is-active"
+          id="tab-dashboard"
+          data-admin-tab="dashboard"
+          role="tab"
+          aria-selected="true"
+          aria-controls="admin-panel-dashboard"
+        >
+          <span class="admin-tab-icon" aria-hidden="true">🧾</span>
+          <span>Live Orders</span>
+        </button>
+        <button
+          type="button"
+          class="admin-tab"
+          id="tab-menu"
+          data-admin-tab="menu"
+          role="tab"
+          aria-selected="false"
+          aria-controls="admin-panel-menu"
+          tabindex="-1"
+        >
+          <span class="admin-tab-icon" aria-hidden="true">🍲</span>
+          <span>Menu Manager</span>
+        </button>
+        <button
+          type="button"
+          class="admin-tab"
+          id="tab-settings"
+          data-admin-tab="settings"
+          role="tab"
+          aria-selected="false"
+          aria-controls="admin-panel-settings"
+          tabindex="-1"
+        >
+          <span class="admin-tab-icon" aria-hidden="true">⚙️</span>
+          <span>Store Settings</span>
+        </button>
+        <button
+          type="button"
+          class="admin-tab"
+          id="tab-branches"
+          data-admin-tab="branches"
+          role="tab"
+          aria-selected="false"
+          aria-controls="admin-panel-branches"
+          tabindex="-1"
+        >
+          <span class="admin-tab-icon" aria-hidden="true">📍</span>
+          <span>Branches &amp; Mode</span>
+        </button>
+        <button
+          type="button"
+          class="admin-tab"
+          id="tab-promos"
+          data-admin-tab="promos"
+          role="tab"
+          aria-selected="false"
+          aria-controls="admin-panel-promos"
+          tabindex="-1"
+          hidden
+        >
+          <span class="admin-tab-icon" aria-hidden="true">🏷️</span>
+          <span>Promo Codes</span>
+        </button>
+      </nav>
+
+      <div class="pos-sidebar-footer">
+        <div class="pos-sidebar-links">
+          <a href="index.html" class="pos-sidebar-link">Storefront</a>
+          <a href="track.html" class="pos-sidebar-link">Track Order</a>
+        </div>
+        <div class="pos-user-card">
+          <p id="logged-in-as" class="admin-user-status">Signed in <strong id="user-email"></strong></p>
+          <button type="button" id="logout-button" class="pos-logout-btn">Log Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="pos-main">
+      <!-- Sticky Top Bar -->
+      <header class="pos-topbar">
+        <div class="pos-topbar-left">
+          <h1 class="page-title" id="pos-page-title">Live Kitchen &amp; Overview</h1>
+        </div>
+
         <div class="admin-live-banner" id="admin-live-banner">
           <div class="admin-live-banner-info">
             <div class="live-status-pill" id="live-indicator" title="Realtime connection active">
               <span class="live-dot" aria-hidden="true"></span>
               <span class="live-text">LIVE</span>
             </div>
-            <span class="admin-live-banner-text">Realtime Kitchen Feed</span>
+            <span class="admin-live-banner-text">Kitchen Feed</span>
           </div>
           <div class="admin-live-banner-actions">
-            <button type="button" id="start-orders-btn" class="btn btn-primary admin-live-btn">
+            <button type="button" id="start-orders-btn" class="btn btn-primary btn-sm admin-live-btn">
               Start Taking Orders (Enable Sound)
             </button>
           </div>
         </div>
+      </header>
 
-        <header class="admin-dashboard-header">
-          <div class="admin-welcome">
-            <h1 class="page-title">Admin Dashboard</h1>
-            <p id="logged-in-as" class="admin-user-status">Logged in as <strong id="user-email"></strong></p>
-          </div>
-          <div class="admin-header-actions">
-            <button type="button" id="logout-button" class="btn btn-ghost">Log Out</button>
-          </div>
-        </header>
-
-        <nav class="admin-tabs" role="tablist" aria-label="Admin sections">
-          <button
-            type="button"
-            class="admin-tab is-active"
-            id="tab-dashboard"
-            data-admin-tab="dashboard"
-            role="tab"
-            aria-selected="true"
-            aria-controls="admin-panel-dashboard"
-          >Dashboard</button>
-          <button
-            type="button"
-            class="admin-tab"
-            id="tab-menu"
-            data-admin-tab="menu"
-            role="tab"
-            aria-selected="false"
-            aria-controls="admin-panel-menu"
-            tabindex="-1"
-          >Menu Manager</button>
-          <button
-            type="button"
-            class="admin-tab"
-            id="tab-settings"
-            data-admin-tab="settings"
-            role="tab"
-            aria-selected="false"
-            aria-controls="admin-panel-settings"
-            tabindex="-1"
-          >Store Settings</button>
-          <button
-            type="button"
-            class="admin-tab"
-            id="tab-branches"
-            data-admin-tab="branches"
-            role="tab"
-            aria-selected="false"
-            aria-controls="admin-panel-branches"
-            tabindex="-1"
-          >Branches &amp; Mode</button>
-          <button
-            type="button"
-            class="admin-tab"
-            id="tab-promos"
-            data-admin-tab="promos"
-            role="tab"
-            aria-selected="false"
-            aria-controls="admin-panel-promos"
-            tabindex="-1"
-            hidden
-          >Promo Codes</button>
-        </nav>
-
+      <main class="pos-workspace">
         <!-- Dashboard tab -->
         <div
           class="admin-tab-panel"
@@ -165,21 +194,21 @@
         >
           <div class="admin-grid">
             <div class="admin-stat-card">
-              <div class="admin-stat-icon">🍲</div>
+              <div class="admin-stat-icon" aria-hidden="true">🍲</div>
               <div class="admin-stat-info">
                 <h3>Restaurant</h3>
                 <div class="stat-value">Dera Karahi</div>
               </div>
             </div>
             <div class="admin-stat-card">
-              <div class="admin-stat-icon">📋</div>
+              <div class="admin-stat-icon" aria-hidden="true">📋</div>
               <div class="admin-stat-info">
                 <h3>Menu Items</h3>
                 <div class="stat-value" id="stat-menu-count">—</div>
               </div>
             </div>
             <div class="admin-stat-card">
-              <div class="admin-stat-icon">🟢</div>
+              <div class="admin-stat-icon" aria-hidden="true">🟢</div>
               <div class="admin-stat-info">
                 <h3>System Status</h3>
                 <div class="stat-value">Online</div>
@@ -191,13 +220,13 @@
             <div class="admin-card-header admin-orders-header">
               <div class="admin-orders-heading">
                 <h2>Kitchen Orders</h2>
-                <p class="admin-orders-subtitle">Newest orders first · updates when you refresh</p>
+                <p class="admin-orders-subtitle">Newest orders first · updates live</p>
               </div>
-              <div class="admin-orders-controls" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div class="admin-header-controls">
                 <select id="admin-branch-filter" class="admin-branch-filter" aria-label="Filter orders by branch" hidden>
                   <option value="all">All branches</option>
                 </select>
-                <button type="button" id="refresh-orders-btn" class="btn btn-ghost btn-sm">Refresh</button>
+                <button type="button" id="refresh-orders-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
               </div>
             </div>
 
@@ -215,17 +244,10 @@
 
           <div class="admin-card">
             <div class="admin-card-header">
-              <h2>Quick Actions</h2>
-            </div>
-            <div class="confirm-actions" style="justify-content: flex-start;">
-              <a href="index.html" class="btn btn-ghost">Browse Menu</a>
-              <a href="track.html" class="btn btn-ghost">Track Orders</a>
-            </div>
-          </div>
-
-          <div class="admin-card">
-            <div class="admin-card-header">
-              <h2>Menu Overview</h2>
+              <div>
+                <h2>Menu Overview</h2>
+                <p class="admin-section-subtitle">Quick availability snapshot across all dishes.</p>
+              </div>
               <button type="button" id="refresh-menu-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
             </div>
             <div id="admin-menu-container">
@@ -244,98 +266,28 @@
           hidden
         >
           <div class="admin-card menu-mode-bar" id="menu-mode-bar" hidden>
-            <div class="menu-mode-controls" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">
-              <div class="menu-mode-tabs" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="menu-mode-controls">
+              <div class="menu-mode-tabs">
                 <button type="button" class="order-filter-pill is-active" id="menu-mode-master-btn" data-menu-mode="master">Master menu</button>
                 <button type="button" class="order-filter-pill" id="menu-mode-branch-btn" data-menu-mode="branch">Branch</button>
               </div>
-              <div id="menu-branch-select-wrap" style="display:flex;align-items:center;gap:8px;" hidden>
-                <label for="menu-branch-select" style="font-size:0.85rem;font-weight:600;">Branch:</label>
+              <div id="menu-branch-select-wrap" class="menu-branch-select-wrap" hidden>
+                <label for="menu-branch-select">Branch:</label>
                 <select id="menu-branch-select" aria-label="Select branch for menu overrides"></select>
               </div>
             </div>
           </div>
 
-          <div class="admin-card" id="add-dish-card">
-            <div class="admin-card-header">
-              <div class="admin-card-heading">
-                <h2>Add New Dish</h2>
-                <p class="admin-section-subtitle">New dishes appear on the menu right away.</p>
-              </div>
-            </div>
-
-            <form id="add-dish-form" class="add-dish-form" novalidate>
-              <div class="admin-form-grid">
-                <div class="field">
-                  <label for="dish-category">Category</label>
-                  <select id="dish-category" name="category_id" required>
-                    <option value="">Loading categories…</option>
-                  </select>
-                </div>
-
-                <div class="field">
-                  <label for="dish-name">Dish Name</label>
-                  <input
-                    id="dish-name"
-                    name="name"
-                    type="text"
-                    placeholder="e.g. Chicken Karahi"
-                    autocomplete="off"
-                    required
-                  />
-                </div>
-
-                <div class="field">
-                  <label for="dish-price">Price (Rs)</label>
-                  <input
-                    id="dish-price"
-                    name="price"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="1500"
-                    required
-                  />
-                </div>
-
-                <div class="field admin-form-span-2">
-                  <label for="dish-description">Description <span class="optional">(optional)</span></label>
-                  <textarea
-                    id="dish-description"
-                    name="description"
-                    rows="2"
-                    placeholder="Served with naan and salad"
-                  ></textarea>
-                </div>
-
-                <div class="field admin-form-span-2">
-                  <label for="dish-image-url">Image URL <span class="optional">(optional)</span></label>
-                  <input
-                    id="dish-image-url"
-                    name="image_url"
-                    type="url"
-                    placeholder="https://…"
-                    autocomplete="off"
-                  />
-                </div>
-              </div>
-
-              <div id="add-dish-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
-
-              <div class="admin-form-actions">
-                <button type="submit" class="btn btn-primary" id="add-dish-btn">Add Dish</button>
-              </div>
-            </form>
-          </div>
-
           <div class="admin-card">
             <div class="admin-card-header">
               <div class="admin-card-heading">
-                <h2>Menu Manager</h2>
-                <p class="admin-section-subtitle">Edit dishes and toggle availability instantly.</p>
+                <h2>Menu Items</h2>
+                <p class="admin-section-subtitle">Toggle availability instantly or edit dish details.</p>
               </div>
-              <button type="button" id="refresh-menu-manager-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+              <div class="admin-header-controls">
+                <button type="button" id="refresh-menu-manager-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+                <button type="button" id="open-add-dish-modal-btn" class="btn btn-primary btn-sm">+ Add New Dish</button>
+              </div>
             </div>
 
             <div id="admin-menu-manager" class="menu-manager-list" aria-live="polite" aria-busy="false">
@@ -403,7 +355,7 @@
             </div>
           </div>
 
-          <p class="admin-section-subtitle store-settings-note">
+          <p class="admin-section-subtitle">
             Delivery fees, zones and opening hours are set per branch in Branches &amp; Mode.
           </p>
         </div>
@@ -445,30 +397,22 @@
 
             <div id="branch-mode-warning" class="form-error" role="status" hidden></div>
 
-            <div class="admin-form-actions" style="margin-top:12px;">
-              <button type="button" class="btn btn-primary" id="save-branch-mode-btn">Save Mode Settings</button>
+            <div class="admin-form-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="save-branch-mode-btn">Save Mode Settings</button>
             </div>
           </div>
 
-          <!-- Admin-only: Add New Branch -->
-          <div class="admin-card" id="add-branch-card" hidden>
-            <div class="admin-card-header">
-              <div class="admin-card-heading">
-                <h2>Add New Branch</h2>
-                <p class="admin-section-subtitle">Create a new branch location.</p>
-              </div>
-            </div>
-            <form id="add-branch-form" novalidate></form>
-          </div>
-
-          <!-- Branches list (Admin: all branches full edit; Manager: own branch limited controls) -->
+          <!-- Branches list -->
           <div class="admin-card">
             <div class="admin-card-header">
               <div class="admin-card-heading">
                 <h2 id="branches-list-title">Branches</h2>
                 <p class="admin-section-subtitle" id="branches-list-subtitle">Manage branch details, hours, and ordering status.</p>
               </div>
-              <button type="button" id="refresh-branches-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+              <div class="admin-header-controls">
+                <button type="button" id="refresh-branches-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+                <button type="button" id="open-add-branch-modal-btn" class="btn btn-primary btn-sm" hidden>+ Add Branch</button>
+              </div>
             </div>
             <div id="admin-branches-list" class="menu-manager-list" aria-live="polite" aria-busy="false">
               <p class="text-muted">Loading branches…</p>
@@ -492,121 +436,294 @@
           <div class="admin-card">
             <div class="admin-card-header">
               <div class="admin-card-heading">
-                <h2>Create Promo Code</h2>
-                <p class="admin-section-subtitle">Create a discount code for checkout.</p>
-              </div>
-            </div>
-
-            <form id="create-promo-form" novalidate>
-              <div class="admin-form-grid">
-                <div class="field">
-                  <label for="promo-code-input">Code</label>
-                  <input
-                    id="promo-code-input"
-                    name="code"
-                    type="text"
-                    maxlength="30"
-                    placeholder="e.g. DERA10"
-                    autocomplete="off"
-                    autocapitalize="characters"
-                    spellcheck="false"
-                    required
-                  />
-                </div>
-
-                <div class="field">
-                  <label for="promo-type-select">Type</label>
-                  <select id="promo-type-select" name="type">
-                    <option value="percent">Percent (%)</option>
-                    <option value="fixed">Fixed (Rs)</option>
-                  </select>
-                </div>
-
-                <div class="field">
-                  <label for="promo-value-input">Value</label>
-                  <input
-                    id="promo-value-input"
-                    name="value"
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="10"
-                    required
-                  />
-                </div>
-
-                <div class="field">
-                  <label for="promo-min-order-input">Minimum Order (Rs)</label>
-                  <input
-                    id="promo-min-order-input"
-                    name="min_order"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputmode="numeric"
-                    value="0"
-                  />
-                </div>
-
-                <div class="field">
-                  <label for="promo-branch-select">Branch</label>
-                  <select id="promo-branch-select" name="branch_id">
-                    <option value="">All branches</option>
-                  </select>
-                </div>
-
-                <div class="field">
-                  <label for="promo-expires-input">Expiry Date &amp; Time <span class="optional">(optional)</span></label>
-                  <input
-                    id="promo-expires-input"
-                    name="expires_at"
-                    type="datetime-local"
-                  />
-                </div>
-
-                <div class="field">
-                  <label for="promo-max-uses-input">Max Uses <span class="optional">(optional)</span></label>
-                  <input
-                    id="promo-max-uses-input"
-                    name="max_uses"
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="Unlimited"
-                  />
-                </div>
-              </div>
-
-              <div id="create-promo-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
-
-              <div class="admin-form-actions">
-                <button type="submit" class="btn btn-primary" id="create-promo-btn">Create Promo Code</button>
-              </div>
-            </form>
-          </div>
-
-          <div class="admin-card">
-            <div class="admin-card-header">
-              <div class="admin-card-heading">
                 <h2>Promo Codes</h2>
                 <p class="admin-section-subtitle">Deactivate codes with the Active switch; usage history is preserved.</p>
               </div>
-              <button type="button" id="refresh-promos-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+              <div class="admin-header-controls">
+                <button type="button" id="refresh-promos-btn" class="btn btn-ghost btn-sm">↻ Refresh</button>
+                <button type="button" id="open-create-promo-modal-btn" class="btn btn-primary btn-sm">+ Create Promo</button>
+              </div>
             </div>
             <div id="admin-promos-list" aria-live="polite" aria-busy="false">
               <p class="text-muted">Loading promo codes…</p>
             </div>
           </div>
         </div>
-      </section>
+      </main>
     </div>
-  </main>
+  </section>
 
-  <footer class="site-footer">
-    <div class="footer-bottom">© <span id="year"></span> Dera Karahi. All rights reserved.</div>
-  </footer>
+  <!-- Modal: Add New Dish -->
+  <div id="add-dish-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="add-dish-modal-title" hidden>
+    <div class="admin-modal" id="add-dish-card">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="add-dish-modal-title">Add New Dish</h2>
+          <p class="admin-modal-sub">New dishes appear on the menu right away.</p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="add-dish-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <form id="add-dish-form" class="add-dish-form" novalidate>
+          <div class="form-section">
+            <div class="form-section-title">Dish Details</div>
+            <div class="admin-form-grid">
+              <div class="field">
+                <label for="dish-category">Category</label>
+                <select id="dish-category" name="category_id" required>
+                  <option value="">Loading categories…</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="dish-price">Price (Rs)</label>
+                <input
+                  id="dish-price"
+                  name="price"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="1500"
+                  required
+                />
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="dish-name">Dish Name</label>
+                <input
+                  id="dish-name"
+                  name="name"
+                  type="text"
+                  placeholder="e.g. Chicken Karahi"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="dish-description">Description <span class="optional">(optional)</span></label>
+                <textarea
+                  id="dish-description"
+                  name="description"
+                  rows="2"
+                  placeholder="Served with naan and salad"
+                ></textarea>
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="dish-image-url">Image URL <span class="optional">(optional)</span></label>
+                <input
+                  id="dish-image-url"
+                  name="image_url"
+                  type="url"
+                  placeholder="https://…"
+                  autocomplete="off"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div id="add-dish-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
+
+          <div class="admin-form-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="add-dish-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="add-dish-btn">Add Dish</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Edit Dish -->
+  <div id="edit-dish-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="edit-dish-modal-title" hidden>
+    <div class="admin-modal">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="edit-dish-modal-title">Edit Dish</h2>
+          <p class="admin-modal-sub" id="edit-dish-modal-sub"></p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="edit-dish-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <form id="edit-dish-form" novalidate>
+          <div class="form-section">
+            <div class="form-section-title">Dish Details</div>
+            <div class="admin-form-grid">
+              <div class="field">
+                <label for="edit-dish-name">Dish Name</label>
+                <input id="edit-dish-name" type="text" autocomplete="off" required />
+              </div>
+
+              <div class="field">
+                <label for="edit-dish-price">Price (Rs)</label>
+                <input id="edit-dish-price" type="number" min="0" step="1" inputmode="numeric" required />
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="edit-dish-description">Description <span class="optional">(optional)</span></label>
+                <textarea id="edit-dish-description" rows="2"></textarea>
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="edit-dish-image-url">Image URL <span class="optional">(optional)</span></label>
+                <input id="edit-dish-image-url" type="url" autocomplete="off" />
+              </div>
+            </div>
+          </div>
+
+          <div id="edit-dish-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
+
+          <div class="admin-form-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="edit-dish-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="edit-dish-save-btn">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add New Branch -->
+  <div id="add-branch-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="add-branch-modal-title" hidden>
+    <div class="admin-modal admin-modal--wide" id="add-branch-card">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="add-branch-modal-title">Add New Branch</h2>
+          <p class="admin-modal-sub">Create a new branch location with delivery rules and hours.</p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="add-branch-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <form id="add-branch-form" novalidate></form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Edit Branch -->
+  <div id="edit-branch-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="edit-branch-modal-title" hidden>
+    <div class="admin-modal admin-modal--wide">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="edit-branch-modal-title">Edit Branch</h2>
+          <p class="admin-modal-sub" id="edit-branch-modal-sub"></p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="edit-branch-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body" id="edit-branch-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Create Promo Code -->
+  <div id="create-promo-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="create-promo-modal-title" hidden>
+    <div class="admin-modal">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="create-promo-modal-title">Create Promo Code</h2>
+          <p class="admin-modal-sub">Create a discount code for checkout.</p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="create-promo-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <form id="create-promo-form" novalidate>
+          <div class="form-section">
+            <div class="form-section-title">Discount Rules</div>
+            <div class="admin-form-grid">
+              <div class="field">
+                <label for="promo-code-input">Code</label>
+                <input
+                  id="promo-code-input"
+                  name="code"
+                  type="text"
+                  maxlength="30"
+                  placeholder="e.g. DERA10"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="promo-type-select">Type</label>
+                <select id="promo-type-select" name="type">
+                  <option value="percent">Percent (%)</option>
+                  <option value="fixed">Fixed (Rs)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="promo-value-input">Value</label>
+                <input
+                  id="promo-value-input"
+                  name="value"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="10"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="promo-min-order-input">Minimum Order (Rs)</label>
+                <input
+                  id="promo-min-order-input"
+                  name="min_order"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  value="0"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-section">
+            <div class="form-section-title">Limits &amp; Scope</div>
+            <div class="admin-form-grid">
+              <div class="field">
+                <label for="promo-branch-select">Branch</label>
+                <select id="promo-branch-select" name="branch_id">
+                  <option value="">All branches</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="promo-max-uses-input">Max Uses <span class="optional">(optional)</span></label>
+                <input
+                  id="promo-max-uses-input"
+                  name="max_uses"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="Unlimited"
+                />
+              </div>
+
+              <div class="field admin-form-span-2">
+                <label for="promo-expires-input">Expiry Date &amp; Time <span class="optional">(optional)</span></label>
+                <input
+                  id="promo-expires-input"
+                  name="expires_at"
+                  type="datetime-local"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div id="create-promo-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
+
+          <div class="admin-form-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="create-promo-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="create-promo-btn">Create Promo Code</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <div id="admin-toast-container" class="admin-toast-container" aria-live="assertive"></div>
 

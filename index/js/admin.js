@@ -537,8 +537,9 @@
 
       // Customer details — every value below is inserted with textContent only.
       const customer = makeElement("div", "order-customer");
+      const customerTop = makeElement("div", "order-customer-top");
       const customerName = String(safeOrder.customer_name || "").trim() || "Customer";
-      customer.appendChild(makeElement("div", "order-customer-name", customerName));
+      customerTop.appendChild(makeElement("div", "order-customer-name", customerName));
 
       const phone = String(safeOrder.phone || "").trim();
       if (phone) {
@@ -546,11 +547,12 @@
         if (telHref) {
           const phoneLink = makeElement("a", "order-phone", phone);
           phoneLink.href = telHref;
-          customer.appendChild(phoneLink);
+          customerTop.appendChild(phoneLink);
         } else {
-          customer.appendChild(makeElement("span", "order-phone", phone));
+          customerTop.appendChild(makeElement("span", "order-phone", phone));
         }
       }
+      customer.appendChild(customerTop);
 
       if (rawType === "delivery") {
         const address = String(safeOrder.address || "").trim();
@@ -690,7 +692,7 @@
 
         const rejectBtn = makeElement(
           "button",
-          "btn btn-danger btn-sm order-action-btn",
+          "btn btn-danger-outline btn-sm order-action-btn",
           "Reject"
         );
         rejectBtn.type = "button";
@@ -1669,9 +1671,103 @@
       document.querySelectorAll("[data-admin-panel]")
     );
 
+    const posPageTitle = document.getElementById("pos-page-title");
+    const TAB_TITLES = {
+      dashboard: "Live Kitchen & Overview",
+      menu: "Menu Manager",
+      settings: "Store Settings",
+      branches: "Branches & Mode",
+      promos: "Promo Codes",
+    };
+
+    function openAdminModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (!modal) return;
+      modal.hidden = false;
+      document.body.classList.add("no-scroll");
+      const firstInput = modal.querySelector("input, select, textarea");
+      if (firstInput) {
+        setTimeout(function () {
+          firstInput.focus();
+        }, 40);
+      }
+    }
+
+    function closeAdminModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (!modal) return;
+      modal.hidden = true;
+      const anyOpen = Array.prototype.some.call(
+        document.querySelectorAll(".admin-modal-overlay"),
+        function (el) {
+          return !el.hidden;
+        }
+      );
+      if (!anyOpen) {
+        document.body.classList.remove("no-scroll");
+      }
+    }
+
+    document.querySelectorAll("[data-close-modal]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        closeAdminModal(btn.getAttribute("data-close-modal"));
+      });
+    });
+
+    document.querySelectorAll(".admin-modal-overlay").forEach(function (overlay) {
+      overlay.addEventListener("click", function (e) {
+        if (e.target === overlay) {
+          closeAdminModal(overlay.id);
+        }
+      });
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      document.querySelectorAll(".admin-modal-overlay").forEach(function (overlay) {
+        if (!overlay.hidden) closeAdminModal(overlay.id);
+      });
+    });
+
+    const openAddDishModalBtn = document.getElementById("open-add-dish-modal-btn");
+    if (openAddDishModalBtn) {
+      openAddDishModalBtn.addEventListener("click", function () {
+        setAddDishError("");
+        openAdminModal("add-dish-modal");
+      });
+    }
+
+    const openAddBranchModalBtn = document.getElementById("open-add-branch-modal-btn");
+    if (openAddBranchModalBtn) {
+      openAddBranchModalBtn.addEventListener("click", function () {
+        if (addBranchForm) {
+          addBranchForm.innerHTML = buildBranchFormHTML({}, "", true);
+          wireSlugAutoGen(addBranchForm, true);
+          wireFreeDeliveryToggle(addBranchForm);
+          addBranchForm.querySelectorAll("[data-close-modal]").forEach(function (b) {
+            b.addEventListener("click", function () {
+              closeAdminModal(b.getAttribute("data-close-modal"));
+            });
+          });
+        }
+        openAdminModal("add-branch-modal");
+      });
+    }
+
+    const openCreatePromoModalBtn = document.getElementById("open-create-promo-modal-btn");
+    if (openCreatePromoModalBtn) {
+      openCreatePromoModalBtn.addEventListener("click", function () {
+        setCreatePromoError("");
+        openAdminModal("create-promo-modal");
+      });
+    }
+
     function activateAdminTab(tabName) {
       if (tabName === "promos" && currentUserRole !== "admin") {
         tabName = "dashboard";
+      }
+      if (posPageTitle) {
+        posPageTitle.textContent = TAB_TITLES[tabName] || "Admin POS";
       }
       adminTabButtons.forEach(function (button) {
         const isActive = button.getAttribute("data-admin-tab") === tabName;
@@ -1789,24 +1885,137 @@
       }
     }
 
+    let activeEditDishItem = null;
+    const editDishForm = document.getElementById("edit-dish-form");
+    const editDishNameInput = document.getElementById("edit-dish-name");
+    const editDishPriceInput = document.getElementById("edit-dish-price");
+    const editDishDescInput = document.getElementById("edit-dish-description");
+    const editDishImageInput = document.getElementById("edit-dish-image-url");
+    const editDishErrorEl = document.getElementById("edit-dish-error");
+    const editDishSaveBtn = document.getElementById("edit-dish-save-btn");
+    const editDishModalSub = document.getElementById("edit-dish-modal-sub");
+
+    function setEditDishError(msg) {
+      if (!editDishErrorEl) return;
+      editDishErrorEl.textContent = msg || "";
+      editDishErrorEl.hidden = !msg;
+    }
+
+    function openEditDishModal(item) {
+      activeEditDishItem = item;
+      setEditDishError("");
+      if (editDishModalSub) {
+        editDishModalSub.textContent =
+          "#" + item.id + " · " + getMenuCategoryName(item.category_id);
+      }
+      if (editDishNameInput) editDishNameInput.value = item.name || "";
+      if (editDishPriceInput) {
+        editDishPriceInput.value =
+          item.price === null || item.price === undefined ? "" : String(item.price);
+      }
+      if (editDishDescInput) editDishDescInput.value = item.description || "";
+      if (editDishImageInput) editDishImageInput.value = item.image_url || "";
+      openAdminModal("edit-dish-modal");
+    }
+
+    if (editDishForm) {
+      editDishForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        if (!activeEditDishItem) return;
+        setEditDishError("");
+
+        const name = editDishNameInput ? editDishNameInput.value.trim() : "";
+        const priceText = editDishPriceInput ? editDishPriceInput.value.trim() : "";
+        const description = editDishDescInput ? editDishDescInput.value.trim() : "";
+        const imageUrl = editDishImageInput ? editDishImageInput.value.trim() : "";
+
+        if (!name) {
+          setEditDishError("Dish name cannot be empty.");
+          if (editDishNameInput) editDishNameInput.focus();
+          return;
+        }
+
+        const price = Number(priceText);
+        if (priceText === "" || !Number.isInteger(price) || price < 0) {
+          setEditDishError("Price must be a whole number of 0 or more.");
+          if (editDishPriceInput) editDishPriceInput.focus();
+          return;
+        }
+
+        const db = getSupabaseClient();
+        if (!db) {
+          setEditDishError("Database client is not available.");
+          return;
+        }
+
+        if (editDishSaveBtn) {
+          editDishSaveBtn.disabled = true;
+          editDishSaveBtn.textContent = "Saving…";
+        }
+
+        try {
+          const { error } = await db
+            .from("menu_items")
+            .update({
+              name: name,
+              price: price,
+              description: description || null,
+              image_url: imageUrl || null,
+            })
+            .eq("id", activeEditDishItem.id);
+
+          if (error) throw error;
+
+          activeEditDishItem.name = name;
+          activeEditDishItem.price = price;
+          activeEditDishItem.description = description || null;
+          activeEditDishItem.image_url = imageUrl || null;
+
+          closeAdminModal("edit-dish-modal");
+          showToast("Dish updated.", "success");
+          renderMenuManager();
+        } catch (err) {
+          console.error("Could not update dish:", err);
+          setEditDishError(err.message || "Could not save dish changes.");
+        } finally {
+          if (editDishSaveBtn) {
+            editDishSaveBtn.disabled = false;
+            editDishSaveBtn.textContent = "Save Changes";
+          }
+        }
+      });
+    }
+
     function buildMenuItemEditor(item) {
       const card = document.createElement("article");
-      card.className = "menu-item-editor";
+      const isAvailable = item.is_available !== false;
+      card.className = "menu-item-row" + (isAvailable ? "" : " menu-item-row--sold-out");
       card.setAttribute("data-item-id", String(item.id));
 
-      const isAvailable = item.is_available !== false;
       const categoryName = getMenuCategoryName(item.category_id);
       const nameValue = escapeHTML(item.name || "");
-      const priceValue = escapeHTML(item.price === null || item.price === undefined ? "" : item.price);
-      const descriptionValue = escapeHTML(item.description || "");
-      const imageUrlValue = escapeHTML(item.image_url || "");
+      const descText = String(item.description || "").trim();
+      const imageUrl = String(item.image_url || "").trim();
+      const priceText = escapeHTML(formatOrderMoney(item.price || 0));
+
+      const thumbHtml = imageUrl
+        ? `<img class="menu-item-thumb" src="${escapeHTML(imageUrl)}" alt="${nameValue}" loading="lazy" onerror="this.style.display='none'" />`
+        : `<div class="menu-item-thumb menu-item-thumb--placeholder" aria-hidden="true">🍲</div>`;
 
       card.innerHTML = `
-        <div class="menu-item-editor-head">
-          <div class="menu-item-editor-title">
-            <span class="menu-item-id">#${escapeHTML(item.id)}</span>
-            <span class="menu-item-category">${escapeHTML(categoryName)}</span>
+        <div class="menu-item-main">
+          ${thumbHtml}
+          <div class="menu-item-info">
+            <div class="menu-item-meta">
+              <span class="menu-item-id">#${escapeHTML(item.id)}</span>
+              <span class="menu-item-category">${escapeHTML(categoryName)}</span>
+            </div>
+            <div class="menu-item-name">${nameValue}</div>
+            ${descText ? `<div class="menu-item-desc">${escapeHTML(descText)}</div>` : ""}
           </div>
+        </div>
+        <div class="menu-item-actions">
+          <div class="menu-item-price">${priceText}</div>
           <div class="availability-control">
             <span class="availability-label${isAvailable ? "" : " is-sold-out"}">${
               isAvailable ? "Available" : "Sold Out"
@@ -1822,27 +2031,7 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
-        </div>
-        <div class="menu-item-editor-body">
-          <div class="field">
-            <label>Dish Name</label>
-            <input type="text" data-field="name" value="${nameValue}" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label>Price (Rs)</label>
-            <input type="number" min="0" step="1" inputmode="numeric" data-field="price" value="${priceValue}" />
-          </div>
-          <div class="field field--full">
-            <label>Description</label>
-            <textarea rows="2" data-field="description">${descriptionValue}</textarea>
-          </div>
-          <div class="field field--full">
-            <label>Image URL</label>
-            <input type="url" data-field="image_url" value="${imageUrlValue}" autocomplete="off" />
-          </div>
-        </div>
-        <div class="menu-item-editor-actions">
-          <button type="button" class="btn btn-primary btn-sm" data-save-item>Save Changes</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-edit-item>Edit</button>
         </div>
       `;
 
@@ -1872,6 +2061,7 @@
             if (error) throw error;
 
             item.is_available = nextValue;
+            card.classList.toggle("menu-item-row--sold-out", !nextValue);
             if (availabilityLabel) {
               availabilityLabel.textContent = nextValue ? "Available" : "Sold Out";
               availabilityLabel.classList.toggle("is-sold-out", !nextValue);
@@ -1890,68 +2080,10 @@
         });
       }
 
-      // Save the editable text/number fields
-      const saveItemBtn = card.querySelector("[data-save-item]");
-      if (saveItemBtn) {
-        saveItemBtn.addEventListener("click", async function () {
-          const nameField = card.querySelector('[data-field="name"]');
-          const priceField = card.querySelector('[data-field="price"]');
-          const descriptionField = card.querySelector('[data-field="description"]');
-          const imageField = card.querySelector('[data-field="image_url"]');
-
-          const name = nameField ? nameField.value.trim() : "";
-          const priceText = priceField ? priceField.value.trim() : "";
-          const description = descriptionField ? descriptionField.value.trim() : "";
-          const imageUrl = imageField ? imageField.value.trim() : "";
-
-          if (!name) {
-            showToast("Dish name cannot be empty.", "error");
-            if (nameField) nameField.focus();
-            return;
-          }
-
-          const price = Number(priceText);
-          if (priceText === "" || !Number.isInteger(price) || price < 0) {
-            showToast("Price must be a whole number of 0 or more.", "error");
-            if (priceField) priceField.focus();
-            return;
-          }
-
-          const db = getSupabaseClient();
-          if (!db) {
-            showToast("Database client is not available.", "error");
-            return;
-          }
-
-          saveItemBtn.disabled = true;
-          saveItemBtn.textContent = "Saving…";
-
-          try {
-            const { error } = await db
-              .from("menu_items")
-              .update({
-                name: name,
-                price: price,
-                description: description || null,
-                image_url: imageUrl || null,
-              })
-              .eq("id", item.id);
-
-            if (error) throw error;
-
-            item.name = name;
-            item.price = price;
-            item.description = description || null;
-            item.image_url = imageUrl || null;
-
-            showToast("Dish updated.", "success");
-          } catch (err) {
-            console.error("Could not update dish:", err);
-            showToast(err.message || "Could not save dish changes.", "error");
-          } finally {
-            saveItemBtn.disabled = false;
-            saveItemBtn.textContent = "Save Changes";
-          }
+      const editBtn = card.querySelector("[data-edit-item]");
+      if (editBtn) {
+        editBtn.addEventListener("click", function () {
+          openEditDishModal(item);
         });
       }
 
@@ -1971,6 +2103,7 @@
         menuManagerMode = "master";
         if (menuModeBar) menuModeBar.hidden = true;
         if (addDishCard) addDishCard.hidden = false;
+        if (openAddDishModalBtn) openAddDishModalBtn.hidden = currentUserRole !== "admin";
         return;
       }
 
@@ -2025,16 +2158,20 @@
         addDishCard.hidden =
           currentUserRole !== "admin" || menuManagerMode !== "master";
       }
+      if (openAddDishModalBtn) {
+        openAddDishModalBtn.hidden =
+          currentUserRole !== "admin" || menuManagerMode !== "master";
+      }
     }
 
     function buildBranchMenuItemEditor(item, override) {
       const card = document.createElement("article");
-      card.className = "menu-item-editor";
-      card.setAttribute("data-item-id", String(item.id));
-
       const masterAvailable = item.is_available !== false;
       const branchAvailable = override ? override.is_available !== false : true;
       const effectiveAvailable = masterAvailable && branchAvailable;
+      card.className = "menu-item-row" + (effectiveAvailable ? "" : " menu-item-row--sold-out");
+      card.setAttribute("data-item-id", String(item.id));
+
       const priceOverride =
         override && override.price_override != null ? override.price_override : null;
       const effectivePrice = priceOverride != null ? priceOverride : item.price;
@@ -2042,33 +2179,42 @@
 
       const masterAvailText = masterAvailable ? "Master: Available" : "Sold out everywhere (master)";
       const availLabelText = !masterAvailable
-        ? "Sold out everywhere (master)"
+        ? "Sold out everywhere"
         : branchAvailable
-        ? "Available at branch"
-        : "Unavailable at branch";
+        ? "Available"
+        : "Unavailable";
 
       const adminPriceHtml =
         currentUserRole === "admin"
-          ? `<div class="menu-item-editor-body">
-               <div class="field">
-                 <label>Branch price (Rs) <span class="optional">(blank = inherit master)</span></label>
-                 <input type="number" min="0" step="1" inputmode="numeric" data-field="price_override" placeholder="Inherit (${escapeHTML(
-                   item.price
-                 )})" value="${priceOverride != null ? escapeHTML(priceOverride) : ""}" />
-               </div>
-             </div>
-             <div class="menu-item-editor-actions">
-               <button type="button" class="btn btn-primary btn-sm" data-save-branch-price>Save Price</button>
+          ? `<div class="branch-price-inline">
+               <input type="number" min="0" step="1" inputmode="numeric" data-field="price_override" placeholder="Rs (${escapeHTML(
+                 item.price
+               )})" title="Branch price override (blank = inherit master)" value="${
+                 priceOverride != null ? escapeHTML(priceOverride) : ""
+               }" />
+               <button type="button" class="btn btn-ghost btn-sm" data-save-branch-price>Save</button>
              </div>`
           : "";
 
       card.innerHTML = `
-        <div class="menu-item-editor-head">
-          <div class="menu-item-editor-title">
-            <span class="menu-item-id">#${escapeHTML(item.id)}</span>
-            <span class="menu-item-category">${escapeHTML(categoryName)}</span>
-            <strong>${escapeHTML(item.name || "")}</strong>
+        <div class="menu-item-main">
+          <div class="menu-item-info">
+            <div class="menu-item-meta">
+              <span class="menu-item-id">#${escapeHTML(item.id)}</span>
+              <span class="menu-item-category">${escapeHTML(categoryName)}</span>
+            </div>
+            <div class="menu-item-name">${escapeHTML(item.name || "")}</div>
+            <div class="branch-meta-pills">
+              <span>Master: <strong>${escapeHTML(formatOrderMoney(item.price))}</strong></span>
+              <span>Effective: <strong data-effective-price>${escapeHTML(
+                formatOrderMoney(effectivePrice)
+              )}</strong></span>
+              <span>${escapeHTML(masterAvailText)}</span>
+            </div>
           </div>
+        </div>
+        <div class="menu-item-actions">
+          ${adminPriceHtml}
           <div class="availability-control">
             <span class="availability-label${effectiveAvailable ? "" : " is-sold-out"}">${escapeHTML(
               availLabelText
@@ -2086,14 +2232,6 @@
             </label>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:0.85rem;color:var(--text-muted);margin-bottom:10px;">
-          <span>Master price: <strong>${escapeHTML(formatOrderMoney(item.price))}</strong></span>
-          <span>Effective price: <strong data-effective-price>${escapeHTML(
-            formatOrderMoney(effectivePrice)
-          )}</strong></span>
-          <span>${escapeHTML(masterAvailText)}</span>
-        </div>
-        ${adminPriceHtml}
       `;
 
       const availabilityToggle = card.querySelector(".availability-toggle");
@@ -2457,6 +2595,7 @@
 
           addDishForm.reset();
           setAddDishError("");
+          closeAdminModal("add-dish-modal");
           showToast("Dish added to the menu.", "success");
           await loadMenuManager(true);
         } catch (err) {
@@ -2757,98 +2896,121 @@
           ? escapeHTML(b.free_delivery_over)
           : "";
 
+      const modalIdToClose = isNew ? "add-branch-modal" : "edit-branch-modal";
+
       return `
-        <div class="admin-form-grid">
+        <div class="form-section">
+          <div class="form-section-title">Location &amp; Identity</div>
+          <div class="admin-form-grid">
+            <div class="field">
+              <label>Branch Name</label>
+              <input type="text" data-b-field="name" value="${val(b.name)}" placeholder="e.g. DHA Phase 5" required />
+            </div>
+            <div class="field">
+              <label>City</label>
+              <input type="text" data-b-field="city" value="${val(b.city)}" placeholder="e.g. Lahore" required />
+            </div>
+            <div class="field">
+              <label>Slug <span class="optional">(lowercase, hyphens)</span></label>
+              <input type="text" data-b-field="slug" value="${val(b.slug)}" placeholder="lahore-dha-phase-5" required />
+            </div>
+            <div class="field">
+              <label>Phone <span class="optional">(Pakistani mobile)</span></label>
+              <input type="tel" data-b-field="phone" value="${val(b.phone)}" placeholder="03001234567" required />
+            </div>
+            <div class="field admin-form-span-2">
+              <label>Address</label>
+              <input type="text" data-b-field="address" value="${val(b.address)}" placeholder="Street, sector, city" />
+            </div>
+            <div class="field">
+              <label>Latitude <span class="optional">(-90 to 90, optional)</span></label>
+              <input type="number" step="any" data-b-field="lat" value="${val(b.lat)}" placeholder="31.4697" />
+            </div>
+            <div class="field">
+              <label>Longitude <span class="optional">(-180 to 180, optional)</span></label>
+              <input type="number" step="any" data-b-field="lng" value="${val(b.lng)}" placeholder="74.4071" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Hours &amp; Status</div>
+          <div class="admin-form-grid admin-form-grid--3">
+            <div class="field">
+              <label>Opening Time</label>
+              <input type="time" data-b-field="open_time" value="${openVal}" />
+            </div>
+            <div class="field">
+              <label>Closing Time</label>
+              <input type="time" data-b-field="close_time" value="${closeVal}" />
+            </div>
+            <div class="field">
+              <label>Sort Order</label>
+              <input type="number" min="0" step="1" data-b-field="sort_order" value="${val(b.sort_order, 0)}" />
+            </div>
+            <div class="field">
+              <label class="field-check">
+                <input type="checkbox" data-b-field="accepting_orders" ${isAccepting ? "checked" : ""} />
+                <span>Accepting orders</span>
+              </label>
+            </div>
+            <div class="field">
+              <label class="field-check">
+                <input type="checkbox" data-b-field="is_active" ${isActive ? "checked" : ""} />
+                <span>Active branch</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Delivery Rules &amp; Fees</div>
+          <div class="admin-form-grid admin-form-grid--3">
+            <div class="field">
+              <label>Max Delivery km</label>
+              <input type="number" min="0" step="any" data-b-field="max_delivery_km" value="${val(b.max_delivery_km, 10)}" />
+            </div>
+            <div class="field">
+              <label>Base Delivery km</label>
+              <input type="number" min="0" step="any" data-b-field="base_delivery_km" value="${val(b.base_delivery_km, 3)}" />
+            </div>
+            <div class="field">
+              <label>Base Fee (Rs)</label>
+              <input type="number" min="0" step="1" data-b-field="base_delivery_fee" value="${val(b.base_delivery_fee, 150)}" />
+            </div>
+            <div class="field">
+              <label>Extra km Fee (Rs)</label>
+              <input type="number" min="0" step="1" data-b-field="extra_km_fee" value="${val(b.extra_km_fee, 30)}" />
+            </div>
+            <div class="field">
+              <label>Min Order (Rs)</label>
+              <input type="number" min="0" step="1" data-b-field="min_delivery_order" value="${val(b.min_delivery_order, 0)}" />
+            </div>
+            <div class="field">
+              <label class="field-check" style="margin-top:20px;">
+                <input type="checkbox" data-b-field="free_delivery_enabled" ${freeDeliveryEnabled ? "checked" : ""} />
+                <span>Offer free delivery</span>
+              </label>
+            </div>
+            <div class="field admin-form-span-2" data-b-free-over-wrap ${freeDeliveryEnabled ? "" : "hidden"}>
+              <label>Free delivery on orders of at least (Rs)</label>
+              <input type="number" min="0" step="1" data-b-field="free_delivery_over" value="${freeOverVal}" placeholder="e.g. 1500" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Notifications</div>
           <div class="field">
-            <label>Branch Name</label>
-            <input type="text" data-b-field="name" value="${val(b.name)}" placeholder="e.g. DHA Phase 5" required />
-          </div>
-          <div class="field">
-            <label>City</label>
-            <input type="text" data-b-field="city" value="${val(b.city)}" placeholder="e.g. Lahore" required />
-          </div>
-          <div class="field">
-            <label>Slug <span class="optional">(lowercase, numbers, hyphens)</span></label>
-            <input type="text" data-b-field="slug" value="${val(b.slug)}" placeholder="lahore-dha-phase-5" required />
-          </div>
-          <div class="field">
-            <label>Phone <span class="optional">(Pakistani mobile)</span></label>
-            <input type="tel" data-b-field="phone" value="${val(b.phone)}" placeholder="03001234567" required />
-          </div>
-          <div class="field admin-form-span-2">
-            <label>Address</label>
-            <input type="text" data-b-field="address" value="${val(b.address)}" placeholder="Street, sector, city" />
-          </div>
-          <div class="field">
-            <label>Latitude <span class="optional">(-90 to 90, optional)</span></label>
-            <input type="number" step="any" data-b-field="lat" value="${val(b.lat)}" placeholder="31.4697" />
-          </div>
-          <div class="field">
-            <label>Longitude <span class="optional">(-180 to 180, optional)</span></label>
-            <input type="number" step="any" data-b-field="lng" value="${val(b.lng)}" placeholder="74.4071" />
-          </div>
-          <div class="field">
-            <label>Opening Time</label>
-            <input type="time" data-b-field="open_time" value="${openVal}" />
-          </div>
-          <div class="field">
-            <label>Closing Time</label>
-            <input type="time" data-b-field="close_time" value="${closeVal}" />
-          </div>
-          <div class="field">
-            <label>Max Delivery km</label>
-            <input type="number" min="0" step="any" data-b-field="max_delivery_km" value="${val(b.max_delivery_km, 10)}" />
-          </div>
-          <div class="field">
-            <label>Base Delivery km</label>
-            <input type="number" min="0" step="any" data-b-field="base_delivery_km" value="${val(b.base_delivery_km, 3)}" />
-          </div>
-          <div class="field">
-            <label>Base Delivery Fee (Rs)</label>
-            <input type="number" min="0" step="1" data-b-field="base_delivery_fee" value="${val(b.base_delivery_fee, 150)}" />
-          </div>
-          <div class="field">
-            <label>Extra km Fee (Rs)</label>
-            <input type="number" min="0" step="1" data-b-field="extra_km_fee" value="${val(b.extra_km_fee, 30)}" />
-          </div>
-          <div class="field">
-            <label>Min Delivery Order (Rs)</label>
-            <input type="number" min="0" step="1" data-b-field="min_delivery_order" value="${val(b.min_delivery_order, 0)}" />
-          </div>
-          <div class="field">
-            <label>Sort Order</label>
-            <input type="number" min="0" step="1" data-b-field="sort_order" value="${val(b.sort_order, 0)}" />
-          </div>
-          <div class="field admin-form-span-2">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-              <input type="checkbox" data-b-field="free_delivery_enabled" ${freeDeliveryEnabled ? "checked" : ""} />
-              <span>Offer free delivery</span>
-            </label>
-          </div>
-          <div class="field admin-form-span-2" data-b-free-over-wrap ${freeDeliveryEnabled ? "" : "hidden"}>
-            <label>Free delivery on orders of at least (Rs)</label>
-            <input type="number" min="0" step="1" data-b-field="free_delivery_over" value="${freeOverVal}" placeholder="e.g. 1500" />
-          </div>
-          <div class="field admin-form-span-2">
             <label>Telegram Chat ID <span class="optional">(stored securely in branch_secrets)</span></label>
             <input type="text" data-b-field="telegram_chat_id" value="${val(secretChatId)}" placeholder="e.g. -1001234567890" autocomplete="off" />
           </div>
-          <div class="field">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-              <input type="checkbox" data-b-field="accepting_orders" ${isAccepting ? "checked" : ""} />
-              <span>Accepting orders</span>
-            </label>
-          </div>
-          <div class="field">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-              <input type="checkbox" data-b-field="is_active" ${isActive ? "checked" : ""} />
-              <span>Active branch</span>
-            </label>
-          </div>
         </div>
+
         <div class="form-error" data-b-error role="alert" hidden></div>
-        <div class="admin-form-actions" style="margin-top:12px;">
-          <button type="submit" class="btn btn-primary btn-sm" data-b-submit>${
+        <div class="admin-form-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="${modalIdToClose}">Cancel</button>
+          <button type="submit" class="btn btn-primary" data-b-submit>${
             isNew ? "Create Branch" : "Save Branch"
           }</button>
         </div>
@@ -3033,38 +3195,29 @@
       };
     }
 
-    function buildAdminBranchCard(branch) {
-      const card = document.createElement("article");
-      card.className = "menu-item-editor";
-      card.setAttribute("data-branch-id", String(branch.id));
+    function openEditBranchModal(branch) {
+      const modalBody = document.getElementById("edit-branch-modal-body");
+      const modalSub = document.getElementById("edit-branch-modal-sub");
+      if (!modalBody) return;
 
       const secretChatId = branchSecretsMap.get(String(branch.id)) || "";
-      const header = document.createElement("div");
-      header.className = "menu-item-editor-head";
-
-      const title = document.createElement("div");
-      title.className = "menu-item-editor-title";
-      title.appendChild(makeElement("span", "menu-item-id", "#" + branch.id));
-      title.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
-      title.appendChild(makeElement("strong", "", branch.name || ""));
-
-      const statusBadge = makeElement(
-        "span",
-        "availability-label" + (branch.is_active !== false ? "" : " is-sold-out"),
-        branch.is_active !== false ? "Active" : "Inactive"
-      );
-      if (branch.is_active !== false && (branch.lat == null || branch.lng == null)) {
-        title.appendChild(
-          makeElement("span", "availability-label is-sold-out", "No map coordinates")
-        );
+      if (modalSub) {
+        modalSub.textContent =
+          "#" + branch.id + " · " + [branch.name, branch.city].filter(Boolean).join(", ");
       }
-      header.append(title, statusBadge);
 
+      modalBody.textContent = "";
       const formEl = document.createElement("form");
       formEl.noValidate = true;
       formEl.innerHTML = buildBranchFormHTML(branch, secretChatId, false);
       wireSlugAutoGen(formEl, false);
       wireFreeDeliveryToggle(formEl);
+
+      formEl.querySelectorAll("[data-close-modal]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          closeAdminModal(b.getAttribute("data-close-modal"));
+        });
+      });
 
       formEl.addEventListener("submit", async function (e) {
         e.preventDefault();
@@ -3110,6 +3263,7 @@
             );
           if (secretErr) throw secretErr;
 
+          closeAdminModal("edit-branch-modal");
           showToast("Branch updated.", "success");
           await loadAdminBranches();
           await loadBranchesTab(true);
@@ -3127,27 +3281,81 @@
         }
       });
 
-      card.append(header, formEl);
+      modalBody.appendChild(formEl);
+      openAdminModal("edit-branch-modal");
+    }
+
+    function buildAdminBranchCard(branch) {
+      const card = document.createElement("article");
+      card.className = "branch-summary-card";
+      card.setAttribute("data-branch-id", String(branch.id));
+
+      const isActive = branch.is_active !== false;
+      const isAccepting = branch.accepting_orders !== false;
+      const missingCoords = isActive && (branch.lat == null || branch.lng == null);
+      const openTime = normalizeSettingTime(branch.open_time) || "12:00";
+      const closeTime = normalizeSettingTime(branch.close_time) || "00:00";
+      const maxKm = branch.max_delivery_km != null ? branch.max_delivery_km : 10;
+      const baseFee = branch.base_delivery_fee != null ? branch.base_delivery_fee : 150;
+
+      card.innerHTML = `
+        <div class="branch-summary-main">
+          <div class="branch-summary-head">
+            <span class="menu-item-id">#${escapeHTML(branch.id)}</span>
+            <span class="menu-item-category">${escapeHTML(branch.city || "")}</span>
+            <span class="branch-summary-name">${escapeHTML(branch.name || "")}</span>
+            <span class="status-pill ${isActive ? "status-pill--success" : "status-pill--danger"}">${
+              isActive ? "Active" : "Inactive"
+            }</span>
+            <span class="status-pill ${isAccepting ? "status-pill--neutral" : "status-pill--warning"}">${
+              isAccepting ? "Accepting Orders" : "Paused"
+            }</span>
+            ${
+              missingCoords
+                ? `<span class="status-pill status-pill--danger">No map coordinates</span>`
+                : ""
+            }
+          </div>
+          <div class="branch-summary-details">
+            ${branch.phone ? `<span class="branch-summary-detail">📞 ${escapeHTML(branch.phone)}</span>` : ""}
+            <span class="branch-summary-detail">🕒 ${escapeHTML(openTime)} – ${escapeHTML(closeTime)}</span>
+            <span class="branch-summary-detail">🛵 Up to ${escapeHTML(maxKm)} km · Base ${escapeHTML(
+              formatOrderMoney(baseFee)
+            )}</span>
+            ${branch.address ? `<span class="branch-summary-detail">📍 ${escapeHTML(branch.address)}</span>` : ""}
+          </div>
+        </div>
+        <div class="branch-summary-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-edit-branch>Edit Branch</button>
+        </div>
+      `;
+
+      const editBtn = card.querySelector("[data-edit-branch]");
+      if (editBtn) {
+        editBtn.addEventListener("click", function () {
+          openEditBranchModal(branch);
+        });
+      }
+
       return card;
     }
 
     function buildManagerBranchCard(branch) {
       const card = document.createElement("article");
-      card.className = "menu-item-editor";
+      card.className = "admin-card";
+      card.style.marginBottom = "0";
       card.setAttribute("data-branch-id", String(branch.id));
 
       const header = document.createElement("div");
-      header.className = "menu-item-editor-head";
-      const title = document.createElement("div");
-      title.className = "menu-item-editor-title";
-      title.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
-      title.appendChild(makeElement("strong", "", branch.name || ""));
+      header.className = "branch-summary-head";
+      header.style.marginBottom = "12px";
+      header.appendChild(makeElement("span", "menu-item-category", branch.city || ""));
+      header.appendChild(makeElement("span", "branch-summary-name", branch.name || ""));
       if (branch.is_active !== false && (branch.lat == null || branch.lng == null)) {
-        title.appendChild(
-          makeElement("span", "availability-label is-sold-out", "No map coordinates")
+        header.appendChild(
+          makeElement("span", "status-pill status-pill--danger", "No map coordinates")
         );
       }
-      header.appendChild(title);
 
       const formEl = document.createElement("form");
       formEl.noValidate = true;
@@ -3159,7 +3367,7 @@
       formEl.innerHTML = `
         <div class="admin-form-grid">
           <div class="field admin-form-span-2">
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
+            <label class="field-check">
               <input type="checkbox" data-mgr-accepting ${isAccepting ? "checked" : ""} />
               <span><strong>Accepting orders</strong></span>
             </label>
@@ -3174,7 +3382,7 @@
           </div>
         </div>
         <div class="form-error" data-mgr-error role="alert" hidden></div>
-        <div class="admin-form-actions" style="margin-top:12px;">
+        <div class="admin-form-actions">
           <button type="submit" class="btn btn-primary btn-sm" data-mgr-save>Save Branch Hours &amp; Status</button>
         </div>
       `;
@@ -3233,6 +3441,7 @@
       const isAdmin = currentUserRole === "admin";
       if (branchesModeCard) branchesModeCard.hidden = !isAdmin;
       if (addBranchCard) addBranchCard.hidden = !isAdmin;
+      if (openAddBranchModalBtn) openAddBranchModalBtn.hidden = !isAdmin;
 
       if (branchesListTitle) {
         branchesListTitle.textContent = isAdmin ? "Branches" : "My Branch";
@@ -3444,6 +3653,7 @@
             if (secretErr) throw secretErr;
           }
 
+          closeAdminModal("add-branch-modal");
           showToast("Branch created.", "success");
           await loadAdminBranches();
           await loadBranchesTab(true);
@@ -3597,7 +3807,7 @@
         const tr = document.createElement("tr");
 
         const codeTd = document.createElement("td");
-        codeTd.appendChild(makeElement("strong", "", String(promo.code || "")));
+        codeTd.appendChild(makeElement("span", "promo-code-chip", String(promo.code || "")));
         tr.appendChild(codeTd);
 
         const discountText =
@@ -3798,6 +4008,7 @@
 
           createPromoForm.reset();
           if (promoMinOrderInput) promoMinOrderInput.value = "0";
+          closeAdminModal("create-promo-modal");
           showToast("Promo code created.", "success");
           await loadPromosTab(true);
         } catch (err) {
