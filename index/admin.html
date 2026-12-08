@@ -613,6 +613,50 @@
     </div>
   </div>
 
+  <!-- Modal: Deactivate Branch Confirm -->
+  <div id="deactivate-branch-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="deactivate-branch-modal-title" hidden>
+    <div class="admin-modal admin-confirm-dialog">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="deactivate-branch-modal-title">Deactivate Branch</h2>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="deactivate-branch-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <p class="admin-confirm-message" id="deactivate-branch-message"></p>
+        <div class="admin-confirm-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="deactivate-branch-modal">Cancel</button>
+          <button type="button" class="btn btn-danger" id="confirm-deactivate-branch-btn">Deactivate</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Delete Branch Confirm -->
+  <div id="delete-branch-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-branch-modal-title" hidden>
+    <div class="admin-modal admin-confirm-dialog">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="delete-branch-modal-title">Delete Branch Permanently</h2>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="delete-branch-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <p class="admin-confirm-message" id="delete-branch-message"></p>
+        <div class="field admin-confirm-input-wrap">
+          <label for="delete-branch-confirm-input">Type <strong id="delete-branch-expected-name"></strong> to confirm</label>
+          <input type="text" id="delete-branch-confirm-input" autocomplete="off" />
+        </div>
+        <div class="form-error admin-confirm-error" id="delete-branch-error" role="alert" hidden></div>
+        <div class="admin-confirm-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="delete-branch-modal">Cancel</button>
+          <button type="button" class="btn btn-ghost" id="delete-branch-deactivate-btn" hidden>Deactivate</button>
+          <button type="button" class="btn btn-danger" id="confirm-delete-branch-btn" disabled>Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Create Promo Code -->
   <div id="create-promo-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="create-promo-modal-title" hidden>
     <div class="admin-modal">

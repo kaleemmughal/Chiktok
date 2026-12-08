@@ -2889,7 +2889,6 @@
       const openVal = escapeHTML(normalizeSettingTime(b.open_time) || "12:00");
       const closeVal = escapeHTML(normalizeSettingTime(b.close_time) || "00:00");
       const isAccepting = b.accepting_orders !== false;
-      const isActive = b.is_active !== false;
       const freeDeliveryEnabled = b.free_delivery_enabled === true;
       const freeOverVal =
         b.free_delivery_over !== undefined && b.free_delivery_over !== null
@@ -2952,12 +2951,6 @@
               <label class="field-check">
                 <input type="checkbox" data-b-field="accepting_orders" ${isAccepting ? "checked" : ""} />
                 <span>Accepting orders</span>
-              </label>
-            </div>
-            <div class="field">
-              <label class="field-check">
-                <input type="checkbox" data-b-field="is_active" ${isActive ? "checked" : ""} />
-                <span>Active branch</span>
               </label>
             </div>
           </div>
@@ -3070,7 +3063,6 @@
       const open_time = getVal("open_time");
       const close_time = getVal("close_time");
       const accepting_orders = getChecked("accepting_orders");
-      const is_active = getChecked("is_active");
       const telegram_chat_id = getVal("telegram_chat_id");
 
       if (!name) return { error: "Branch name is required." };
@@ -3157,40 +3149,27 @@
         };
       }
 
-      // Guard against deactivating default branch in single mode or last active branch
-      if (existingBranch && existingBranch.is_active !== false && !is_active) {
-        if (
-          adminBranchMode !== "multi" &&
-          adminDefaultBranchId != null &&
-          Number(existingBranch.id) === Number(adminDefaultBranchId)
-        ) {
-          return { error: "Cannot deactivate the default branch while in single mode." };
-        }
-        const activeCount = adminBranches.filter(function (b) {
-          return b.is_active !== false;
-        }).length;
-        if (activeCount <= 1) {
-          return { error: "Cannot deactivate the last active branch." };
-        }
+      const branchPayload = {
+        name,
+        slug,
+        city,
+        address: address || null,
+        phone: compactPhone,
+        lat,
+        lng,
+        open_time: open_time || null,
+        close_time: close_time || null,
+        accepting_orders,
+        free_delivery_enabled,
+        free_delivery_over,
+        ...parsedNums,
+      };
+      if (!existingBranch) {
+        branchPayload.is_active = true;
       }
 
       return {
-        branchPayload: {
-          name,
-          slug,
-          city,
-          address: address || null,
-          phone: compactPhone,
-          lat,
-          lng,
-          open_time: open_time || null,
-          close_time: close_time || null,
-          accepting_orders,
-          is_active,
-          free_delivery_enabled,
-          free_delivery_over,
-          ...parsedNums,
-        },
+        branchPayload,
         telegram_chat_id: telegram_chat_id || null,
       };
     }
@@ -3285,12 +3264,314 @@
       openAdminModal("edit-branch-modal");
     }
 
+    const KNOWN_BRANCH_ERROR_CODES = new Set([
+      "BR001",
+      "BR002",
+      "BR003",
+      "BR004",
+      "BR005",
+      "BR007",
+      "BR008",
+      "42501",
+    ]);
+
+    function getBranchErrorMessage(err, context) {
+      const code = err && err.code ? String(err.code) : "";
+      switch (code) {
+        case "BR001":
+          return context === "delete"
+            ? "The default branch can't be deleted."
+            : "The default branch can't be deactivated.";
+        case "BR002":
+          return context === "delete"
+            ? "You can't delete the last remaining branch."
+            : "The last active branch can't be deactivated.";
+        case "BR003":
+          return "This branch has orders, so it can't be deleted. Deactivate it instead.";
+        case "BR004":
+          return "Remove or move this branch's promo codes first.";
+        case "BR005":
+          return "Reassign the staff assigned to this branch first.";
+        case "BR007":
+          return "The default branch must be an active branch.";
+        case "BR008":
+          return "Branch not found.";
+        case "42501":
+          return "You don't have permission to perform this action.";
+        default:
+          return (err && err.message) || "Something went wrong. Please try again.";
+      }
+    }
+
+    let pendingDeactivateBranch = null;
+    let pendingDeleteBranch = null;
+
+    const deactivateBranchMsgEl = document.getElementById("deactivate-branch-message");
+    const confirmDeactivateBranchBtn = document.getElementById("confirm-deactivate-branch-btn");
+    const deleteBranchMsgEl = document.getElementById("delete-branch-message");
+    const deleteBranchExpectedNameEl = document.getElementById("delete-branch-expected-name");
+    const deleteBranchConfirmInput = document.getElementById("delete-branch-confirm-input");
+    const deleteBranchErrorEl = document.getElementById("delete-branch-error");
+    const deleteBranchDeactivateBtn = document.getElementById("delete-branch-deactivate-btn");
+    const confirmDeleteBranchBtn = document.getElementById("confirm-delete-branch-btn");
+
+    async function handleDeactivateBranchClick(branch, triggerBtn) {
+      if (currentUserRole !== "admin" || !branch) return;
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const { count, error } = await db
+          .from("orders")
+          .select("id", { count: "exact", head: true })
+          .eq("branch_id", branch.id)
+          .not("status", "in", "(delivered,rejected)");
+        if (error) throw error;
+
+        const openCount = Number(count) || 0;
+        pendingDeactivateBranch = branch;
+        if (deactivateBranchMsgEl) {
+          const branchLabel = branch.name || "this branch";
+          const orderWord = openCount === 1 ? "order" : "orders";
+          deactivateBranchMsgEl.textContent =
+            "Deactivate " +
+            branchLabel +
+            "? It will disappear from the storefront and new orders will be refused. Existing orders and history are kept. This branch has " +
+            openCount +
+            " open " +
+            orderWord +
+            ".";
+        }
+        if (confirmDeactivateBranchBtn) {
+          confirmDeactivateBranchBtn.disabled = false;
+          confirmDeactivateBranchBtn.textContent = "Deactivate";
+        }
+        openAdminModal("deactivate-branch-modal");
+      } catch (err) {
+        console.error("Failed to count open orders:", err);
+        showToast(getBranchErrorMessage(err, "deactivate"), "error");
+      } finally {
+        if (triggerBtn) {
+          const isDefault =
+            adminDefaultBranchId != null && Number(branch.id) === Number(adminDefaultBranchId);
+          const activeCount = adminBranches.filter((b) => b.is_active !== false).length;
+          triggerBtn.disabled = isDefault || activeCount <= 1;
+        }
+      }
+    }
+
+    if (confirmDeactivateBranchBtn) {
+      confirmDeactivateBranchBtn.addEventListener("click", async function () {
+        const branch = pendingDeactivateBranch;
+        if (!branch || currentUserRole !== "admin") return;
+        const db = getSupabaseClient();
+        if (!db) return;
+
+        confirmDeactivateBranchBtn.disabled = true;
+        confirmDeactivateBranchBtn.textContent = "Deactivating…";
+
+        try {
+          const { error } = await db
+            .from("branches")
+            .update({ is_active: false })
+            .eq("id", branch.id);
+          if (error) throw error;
+
+          branch.is_active = false;
+          const idx = adminBranches.findIndex((b) => Number(b.id) === Number(branch.id));
+          if (idx !== -1) {
+            adminBranches[idx] = { ...adminBranches[idx], is_active: false };
+            branchById.set(String(branch.id), adminBranches[idx]);
+          }
+
+          pendingDeactivateBranch = null;
+          closeAdminModal("deactivate-branch-modal");
+          updateBranchModeWarning();
+          populateBranchModeControls();
+          renderBranchesTab();
+          showToast((branch.name || "Branch") + " deactivated.", "success");
+        } catch (err) {
+          console.error("Failed to deactivate branch:", err);
+          showToast(getBranchErrorMessage(err, "deactivate"), "error");
+        } finally {
+          confirmDeactivateBranchBtn.disabled = false;
+          confirmDeactivateBranchBtn.textContent = "Deactivate";
+        }
+      });
+    }
+
+    async function handleReactivateBranchClick(branch, triggerBtn) {
+      if (currentUserRole !== "admin" || !branch) return;
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = "Reactivating…";
+      }
+
+      try {
+        const { error } = await db
+          .from("branches")
+          .update({ is_active: true })
+          .eq("id", branch.id);
+        if (error) throw error;
+
+        branch.is_active = true;
+        const idx = adminBranches.findIndex((b) => Number(b.id) === Number(branch.id));
+        if (idx !== -1) {
+          adminBranches[idx] = { ...adminBranches[idx], is_active: true };
+          branchById.set(String(branch.id), adminBranches[idx]);
+        }
+
+        updateBranchModeWarning();
+        populateBranchModeControls();
+        renderBranchesTab();
+        showToast((branch.name || "Branch") + " reactivated.", "success");
+      } catch (err) {
+        console.error("Failed to reactivate branch:", err);
+        showToast(getBranchErrorMessage(err, "reactivate"), "error");
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = "Reactivate";
+        }
+      }
+    }
+
+    function openDeleteBranchDialog(branch) {
+      if (currentUserRole !== "admin" || !branch) return;
+      pendingDeleteBranch = branch;
+
+      if (deleteBranchMsgEl) {
+        deleteBranchMsgEl.textContent =
+          "Delete " +
+          (branch.name || "this branch") +
+          " permanently? This removes the branch, its menu price and availability overrides, and its Telegram setting. It does not delete orders or customer accounts.";
+      }
+      if (deleteBranchExpectedNameEl) {
+        deleteBranchExpectedNameEl.textContent = branch.name || "";
+      }
+      if (deleteBranchConfirmInput) {
+        deleteBranchConfirmInput.value = "";
+      }
+      if (deleteBranchErrorEl) {
+        deleteBranchErrorEl.textContent = "";
+        deleteBranchErrorEl.hidden = true;
+      }
+      if (deleteBranchDeactivateBtn) {
+        deleteBranchDeactivateBtn.hidden = true;
+      }
+      if (confirmDeleteBranchBtn) {
+        confirmDeleteBranchBtn.disabled = true;
+        confirmDeleteBranchBtn.textContent = "Delete";
+      }
+
+      openAdminModal("delete-branch-modal");
+    }
+
+    if (deleteBranchConfirmInput) {
+      deleteBranchConfirmInput.addEventListener("input", function () {
+        if (!confirmDeleteBranchBtn || !pendingDeleteBranch) return;
+        const expected = String(pendingDeleteBranch.name || "");
+        confirmDeleteBranchBtn.disabled = deleteBranchConfirmInput.value !== expected;
+      });
+    }
+
+    if (deleteBranchDeactivateBtn) {
+      deleteBranchDeactivateBtn.addEventListener("click", function () {
+        const branch = pendingDeleteBranch;
+        closeAdminModal("delete-branch-modal");
+        if (branch) {
+          handleDeactivateBranchClick(branch, null);
+        }
+      });
+    }
+
+    if (confirmDeleteBranchBtn) {
+      confirmDeleteBranchBtn.addEventListener("click", async function () {
+        const branch = pendingDeleteBranch;
+        if (!branch || currentUserRole !== "admin") return;
+        if (deleteBranchConfirmInput && deleteBranchConfirmInput.value !== String(branch.name || "")) {
+          return;
+        }
+        const db = getSupabaseClient();
+        if (!db) return;
+
+        confirmDeleteBranchBtn.disabled = true;
+        confirmDeleteBranchBtn.textContent = "Deleting…";
+        if (deleteBranchErrorEl) {
+          deleteBranchErrorEl.textContent = "";
+          deleteBranchErrorEl.hidden = true;
+        }
+        if (deleteBranchDeactivateBtn) {
+          deleteBranchDeactivateBtn.hidden = true;
+        }
+
+        try {
+          const { error } = await db.rpc("admin_delete_branch", { p_branch_id: branch.id });
+          if (error) throw error;
+
+          const deletedId = branch.id;
+          pendingDeleteBranch = null;
+          closeAdminModal("delete-branch-modal");
+
+          adminBranches = adminBranches.filter((b) => Number(b.id) !== Number(deletedId));
+          branchById.delete(String(deletedId));
+          branchSecretsMap.delete(String(deletedId));
+
+          renderBranchesTab();
+          populateBranchModeControls();
+
+          await loadAdminBranches();
+          renderBranchesTab();
+
+          isMenuManagerLoaded = false;
+          if (menuManagerBranchId != null && Number(menuManagerBranchId) === Number(deletedId)) {
+            menuManagerBranchId = null;
+          }
+          renderMenuManagerHeader();
+
+          showToast("Branch deleted.", "success");
+        } catch (err) {
+          console.error("Failed to delete branch:", err);
+          const msg = getBranchErrorMessage(err, "delete");
+          const code = err && err.code ? String(err.code) : "";
+          if (deleteBranchErrorEl) {
+            deleteBranchErrorEl.textContent = msg;
+            deleteBranchErrorEl.hidden = false;
+          }
+          if (code === "BR003" && deleteBranchDeactivateBtn) {
+            deleteBranchDeactivateBtn.hidden = false;
+          }
+          if (!KNOWN_BRANCH_ERROR_CODES.has(code)) {
+            showToast(msg, "error");
+          }
+          if (deleteBranchConfirmInput) {
+            confirmDeleteBranchBtn.disabled =
+              deleteBranchConfirmInput.value !== String(branch.name || "");
+          } else {
+            confirmDeleteBranchBtn.disabled = false;
+          }
+        } finally {
+          confirmDeleteBranchBtn.textContent = "Delete";
+        }
+      });
+    }
+
     function buildAdminBranchCard(branch) {
       const card = document.createElement("article");
-      card.className = "branch-summary-card";
+      const isActive = branch.is_active !== false;
+      const isDefault =
+        adminDefaultBranchId != null && Number(branch.id) === Number(adminDefaultBranchId);
+      const activeCount = adminBranches.filter(function (b) {
+        return b.is_active !== false;
+      }).length;
+
+      card.className = "branch-summary-card" + (isActive ? "" : " branch-summary-card--inactive");
       card.setAttribute("data-branch-id", String(branch.id));
 
-      const isActive = branch.is_active !== false;
       const isAccepting = branch.accepting_orders !== false;
       const missingCoords = isActive && (branch.lat == null || branch.lng == null);
       const openTime = normalizeSettingTime(branch.open_time) || "12:00";
@@ -3298,13 +3579,25 @@
       const maxKm = branch.max_delivery_km != null ? branch.max_delivery_km : 10;
       const baseFee = branch.base_delivery_fee != null ? branch.base_delivery_fee : 150;
 
+      const disableDeactivate = isActive && (isDefault || activeCount <= 1);
+      const deactivateTooltip = isDefault
+        ? "The default branch can't be deactivated"
+        : activeCount <= 1
+        ? "The last active branch can't be deactivated"
+        : "";
+
       card.innerHTML = `
         <div class="branch-summary-main">
           <div class="branch-summary-head">
             <span class="menu-item-id">#${escapeHTML(branch.id)}</span>
             <span class="menu-item-category">${escapeHTML(branch.city || "")}</span>
             <span class="branch-summary-name">${escapeHTML(branch.name || "")}</span>
-            <span class="status-pill ${isActive ? "status-pill--success" : "status-pill--danger"}">${
+            ${
+              isDefault
+                ? `<span class="status-pill branch-badge--default">Default</span>`
+                : ""
+            }
+            <span class="status-pill ${isActive ? "status-pill--success" : "branch-badge--inactive"}">${
               isActive ? "Active" : "Inactive"
             }</span>
             <span class="status-pill ${isAccepting ? "status-pill--neutral" : "status-pill--warning"}">${
@@ -3327,6 +3620,16 @@
         </div>
         <div class="branch-summary-actions">
           <button type="button" class="btn btn-ghost btn-sm" data-edit-branch>Edit Branch</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-toggle-active-branch ${
+            disableDeactivate ? "disabled" : ""
+          } ${deactivateTooltip ? `title="${escapeHTML(deactivateTooltip)}"` : ""}>${
+            isActive ? "Deactivate" : "Reactivate"
+          }</button>
+          ${
+            isDefault
+              ? `<span class="branch-delete-note">Set another branch as default to delete this one.</span>`
+              : `<button type="button" class="btn btn-danger-outline btn-sm" data-delete-branch>Delete</button>`
+          }
         </div>
       `;
 
@@ -3334,6 +3637,24 @@
       if (editBtn) {
         editBtn.addEventListener("click", function () {
           openEditBranchModal(branch);
+        });
+      }
+
+      const toggleActiveBtn = card.querySelector("[data-toggle-active-branch]");
+      if (toggleActiveBtn) {
+        toggleActiveBtn.addEventListener("click", function () {
+          if (isActive) {
+            handleDeactivateBranchClick(branch, toggleActiveBtn);
+          } else {
+            handleReactivateBranchClick(branch, toggleActiveBtn);
+          }
+        });
+      }
+
+      const deleteBtn = card.querySelector("[data-delete-branch]");
+      if (deleteBtn) {
+        deleteBtn.addEventListener("click", function () {
+          openDeleteBranchDialog(branch);
         });
       }
 
@@ -3469,8 +3790,19 @@
         return;
       }
 
+      const sortedBranches = adminBranches.slice().sort(function (a, b) {
+        const aIsDefault =
+          adminDefaultBranchId != null && Number(a.id) === Number(adminDefaultBranchId);
+        const bIsDefault =
+          adminDefaultBranchId != null && Number(b.id) === Number(adminDefaultBranchId);
+        if (aIsDefault !== bIsDefault) return aIsDefault ? -1 : 1;
+        const sortDiff = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
+        if (sortDiff !== 0) return sortDiff;
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+
       const fragment = document.createDocumentFragment();
-      adminBranches.forEach(function (branch) {
+      sortedBranches.forEach(function (branch) {
         if (isAdmin) {
           fragment.appendChild(buildAdminBranchCard(branch));
         } else {
@@ -3586,6 +3918,7 @@
           adminDefaultBranchId = nextDefaultId ? Number(nextDefaultId) : null;
           isMenuManagerLoaded = false;
           updateBranchModeWarning();
+          renderBranchesTab();
 
           const activeCount = adminBranches.filter((b) => b.is_active !== false).length;
           if (nextMode === "multi" && activeCount < 2) {
@@ -3595,7 +3928,8 @@
           }
         } catch (err) {
           console.error("Could not save branch mode settings:", err);
-          showToast(err.message || "Could not save branch mode settings.", "error");
+          populateBranchModeControls();
+          showToast(getBranchErrorMessage(err, "mode"), "error");
         } finally {
           saveBranchModeBtn.disabled = false;
           saveBranchModeBtn.textContent = "Save Mode Settings";
