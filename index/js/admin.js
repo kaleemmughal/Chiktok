@@ -1133,9 +1133,12 @@
       if (!db) return;
 
       try {
-        const { data, error } = await db
-          .from("branches")
-          .select("*")
+        let branchesQuery = db.from("branches").select("*");
+        if (currentUserRole === "branch_manager") {
+          // Customers may read every active branch, so a manager must be limited here
+          branchesQuery = branchesQuery.eq("id", assignedBranchId);
+        }
+        const { data, error } = await branchesQuery
           .order("city", { ascending: true })
           .order("sort_order", { ascending: true });
 
@@ -2629,9 +2632,10 @@
       const raw = String(value === undefined || value === null ? "" : value).trim();
       if (!raw) return "";
 
-      if (/^\d{2}:\d{2}$/.test(raw)) return raw;
+      // PostgreSQL "time" columns come back as "HH:MM:SS" (for example "12:00:00"): drop the seconds
+      if (/^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw)) return raw.slice(0, 5);
 
-      const match = raw.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+      const match = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(am|pm)?$/i);
       if (!match) return "";
 
       let hours = Number(match[1]);
@@ -3730,12 +3734,16 @@
         }
 
         try {
-          const { error } = await db
+          const { data: updatedRows, error } = await db
             .from("branches")
             .update({ accepting_orders, open_time, close_time })
-            .eq("id", branch.id);
+            .eq("id", branch.id)
+            .select("id");
 
           if (error) throw error;
+          if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+            throw new Error("Nothing was saved. You can only edit your own branch.");
+          }
 
           showToast("Branch status & hours updated.", "success");
           await loadAdminBranches();
@@ -3785,12 +3793,18 @@
       if (!branchesListEl) return;
       branchesListEl.textContent = "";
 
-      if (adminBranches.length === 0) {
+      const visibleBranches = isAdmin
+        ? adminBranches
+        : adminBranches.filter(function (b) {
+            return Number(b.id) === Number(assignedBranchId);
+          });
+
+      if (visibleBranches.length === 0) {
         branchesListEl.appendChild(makeElement("p", "text-muted", "No branches found."));
         return;
       }
 
-      const sortedBranches = adminBranches.slice().sort(function (a, b) {
+      const sortedBranches = visibleBranches.slice().sort(function (a, b) {
         const aIsDefault =
           adminDefaultBranchId != null && Number(a.id) === Number(adminDefaultBranchId);
         const bIsDefault =
@@ -3828,9 +3842,12 @@
       }
 
       try {
-        const branchesPromise = db
-          .from("branches")
-          .select("*")
+        let branchesQuery = db.from("branches").select("*");
+        if (currentUserRole !== "admin") {
+          // Managers only ever see their own branch
+          branchesQuery = branchesQuery.eq("id", assignedBranchId);
+        }
+        const branchesPromise = branchesQuery
           .order("city", { ascending: true })
           .order("sort_order", { ascending: true });
 
