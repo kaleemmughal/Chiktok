@@ -16,6 +16,7 @@ const BASE_CONFIG =
 const STORAGE_PREFIX = BASE_CONFIG.storagePrefix || "restaurant-app";
 const CART_KEY = `${STORAGE_PREFIX}-cart`;
 const BRANCH_KEY = `${STORAGE_PREFIX}-branch`;
+const BRANCH_INFO_KEY = `${STORAGE_PREFIX}-branch-info`;
 const ORDER_KEY = `${STORAGE_PREFIX}-order`;
 const FLASH_KEY = `${STORAGE_PREFIX}-flash`;
 
@@ -243,6 +244,175 @@ function applyRestaurantBranding() {
   document.querySelectorAll("[data-negative-zero-price]").forEach((el) => {
     el.textContent = "-" + formatPrice(0);
   });
+
+  applyBranchFooter(readCachedBranchInfo());
+}
+
+/* ---------- Branch-Aware Footer ---------- */
+function cleanBranchText(val) {
+  if (val === null || val === undefined) return "";
+  const str = String(val).trim();
+  if (!str || str === "null" || str === "undefined") return "";
+  return str;
+}
+
+function formatBranchTime(timeStr) {
+  const raw = cleanBranchText(timeStr);
+  if (!raw) return "";
+  const match = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return raw;
+  let hours = Number(match[1]);
+  const minutes = match[2];
+  if (!Number.isFinite(hours) || hours < 0 || hours > 23) return raw;
+  const period = hours >= 12 ? "PM" : "AM";
+  hours = hours % 12 || 12;
+  return `${hours}:${minutes} ${period}`;
+}
+
+function formatBranchHoursRange(openTime, closeTime) {
+  const open = formatBranchTime(openTime);
+  const close = formatBranchTime(closeTime);
+  if (open && close) return `${open} – ${close}`;
+  return open || close || "";
+}
+
+function saveCachedBranchInfo(branch) {
+  try {
+    if (!branch || branch.id == null) {
+      localStorage.removeItem(BRANCH_INFO_KEY);
+      return;
+    }
+    const snapshot = {
+      id: branch.id,
+      name: cleanBranchText(branch.name),
+      city: cleanBranchText(branch.city),
+      address: cleanBranchText(branch.address),
+      phone: cleanBranchText(branch.phone),
+      open_time: cleanBranchText(branch.open_time),
+      close_time: cleanBranchText(branch.close_time),
+      accepting_orders: branch.accepting_orders !== false,
+    };
+    localStorage.setItem(BRANCH_INFO_KEY, JSON.stringify(snapshot));
+  } catch (e) {
+    /* storage unavailable */
+  }
+}
+
+function readCachedBranchInfo() {
+  try {
+    const raw = localStorage.getItem(BRANCH_INFO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const savedId = localStorage.getItem(BRANCH_KEY);
+    if (savedId && parsed.id != null && String(parsed.id) !== String(savedId)) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
+
+function applyBranchFooter(branch) {
+  if (typeof document === "undefined") return;
+
+  const bName = cleanBranchText(branch?.name);
+  const bCity = cleanBranchText(branch?.city);
+  const bAddress = cleanBranchText(branch?.address);
+  const bPhone = cleanBranchText(branch?.phone);
+  const bEmail = cleanBranchText(branch?.email);
+  const bHours = formatBranchHoursRange(branch?.open_time, branch?.close_time);
+  const bAccepting = branch ? branch.accepting_orders !== false : true;
+
+  const displayBranchName =
+    bName && bCity && !bName.toLowerCase().includes(bCity.toLowerCase())
+      ? `${bName} · ${bCity}`
+      : bName;
+
+  document.querySelectorAll("[data-branch-footer-name-row]").forEach((row) => {
+    const target = row.querySelector("[data-branch-footer-name]");
+    if (displayBranchName) {
+      if (target) target.textContent = displayBranchName;
+      row.hidden = false;
+    } else {
+      if (target) target.textContent = "";
+      row.hidden = true;
+    }
+  });
+
+  const resolvedPhone = bPhone || cleanBranchText(CONFIG.phone);
+  document.querySelectorAll("[data-contact-phone]").forEach((el) => {
+    el.textContent = resolvedPhone;
+    const row = el.closest("[data-contact-phone-row]");
+    if (row) row.hidden = !resolvedPhone;
+  });
+
+  const resolvedAddress = bAddress || cleanBranchText(CONFIG.address);
+  document.querySelectorAll("[data-contact-address]").forEach((el) => {
+    el.textContent = resolvedAddress;
+    const row = el.closest("[data-contact-address-row]");
+    if (row) row.hidden = !resolvedAddress;
+  });
+
+  const resolvedEmail = bEmail || cleanBranchText(CONFIG.email);
+  document.querySelectorAll("[data-contact-email]").forEach((el) => {
+    el.textContent = resolvedEmail;
+    const row = el.closest("[data-contact-email-row]");
+    if (row) row.hidden = !resolvedEmail;
+  });
+
+  document.querySelectorAll("[data-footer-hours]").forEach((ul) => {
+    if (bHours) {
+      const items = [`<li>Daily · ${escapeHTML(bHours)}</li>`];
+      if (branch && !bAccepting) {
+        items.push(`<li class="footer-status-closed">Currently not accepting orders</li>`);
+      }
+      ul.innerHTML = items.join("");
+    } else if (Array.isArray(CONFIG.openingHours) && CONFIG.openingHours.length > 0) {
+      ul.innerHTML = CONFIG.openingHours.map((line) => `<li>${escapeHTML(line)}</li>`).join("");
+    } else {
+      ul.innerHTML = "";
+    }
+  });
+
+  document.querySelectorAll("[data-footer-branch-bar]").forEach((bar) => {
+    if (!branch || (!displayBranchName && !bAddress && !bPhone && !bHours)) {
+      bar.innerHTML = "";
+      bar.hidden = true;
+      return;
+    }
+
+    const parts = [];
+    if (displayBranchName) {
+      parts.push(
+        `<span class="footer-branch-item"><strong>${escapeHTML(displayBranchName)}</strong></span>`
+      );
+    }
+    if (bAddress) {
+      parts.push(
+        `<span class="footer-branch-item">📍 ${escapeHTML(bAddress)}</span>`
+      );
+    }
+    if (bPhone) {
+      parts.push(
+        `<span class="footer-branch-item">📞 ${escapeHTML(bPhone)}</span>`
+      );
+    }
+    if (bHours) {
+      parts.push(
+        `<span class="footer-branch-item">🕒 ${escapeHTML(bHours)}</span>`
+      );
+    }
+    bar.innerHTML = parts.join("");
+    bar.hidden = parts.length === 0;
+  });
+}
+
+if (typeof window !== "undefined") {
+  window.applyBranchFooter = applyBranchFooter;
+  window.saveCachedBranchInfo = saveCachedBranchInfo;
+  window.readCachedBranchInfo = readCachedBranchInfo;
 }
 
 applyBrandTheme();

@@ -570,7 +570,23 @@ input, textarea { font-family: inherit; }
   color: #8c7b6d;
 }
 
+.footer-branch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 22px;
+  padding: 18px 20px;
+  font-size: 0.85rem;
+  color: #b9a99b;
+}
+.footer-branch-bar[hidden] { display: none; }
+.footer-branch-item { display: inline-flex; align-items: center; gap: 6px; }
+.footer-branch-item strong { color: #fff; font-weight: 600; }
+.footer-status-closed { color: var(--accent); font-weight: 500; }
+
 .contact-line { display: flex; gap: 10px; align-items: flex-start; }
+.contact-line[hidden] { display: none; }
 .contact-line svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--accent); margin-top: 3px; }
 
 /* ---------- Shared page shell ---------- */

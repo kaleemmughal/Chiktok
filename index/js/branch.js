@@ -74,6 +74,7 @@
         activeBranch =
           allBranches.find((b) => Number(b.id) === defaultId) || allBranches[0] || null;
         renderBranchPill();
+        syncBranchFooter();
         return getStateSnapshot();
       }
 
@@ -97,9 +98,11 @@
         activeBranch = matched;
         saveBranchId(matched.id);
         renderBranchPill();
+        syncBranchFooter();
       } else {
         activeBranch = null;
         renderBranchPill();
+        syncBranchFooter();
         openBranchPicker({ required: true });
       }
 
@@ -131,6 +134,15 @@
       localStorage.setItem(BRANCH_KEY, String(id));
     } catch (e) {
       /* storage unavailable */
+    }
+  }
+
+  function syncBranchFooter() {
+    if (typeof window.saveCachedBranchInfo === "function") {
+      window.saveCachedBranchInfo(activeBranch);
+    }
+    if (typeof window.applyBranchFooter === "function") {
+      window.applyBranchFooter(activeBranch);
     }
   }
 
@@ -366,6 +378,7 @@
     activeBranch = branch;
     saveBranchId(branch.id);
     renderBranchPill();
+    syncBranchFooter();
     closeBranchPicker();
 
     if (Number(prevId) !== Number(branch.id)) {
