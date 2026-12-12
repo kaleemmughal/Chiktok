@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin POS — Dera Karahi</title>
-  <meta name="description" content="Dera Karahi restaurant management &amp; POS dashboard." />
+  <title data-page-title="Admin POS">Admin POS</title>
+  <meta name="description" data-brand-description="{restaurantName} restaurant management &amp; POS dashboard." content="Restaurant management &amp; POS dashboard." />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -18,9 +18,9 @@
   <section id="login-section" class="admin-login-shell">
     <div class="admin-login-card">
       <div class="admin-login-brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" />
+        <img src="assets/logo.svg" alt="Restaurant logo" data-brand-logo />
         <div class="admin-login-brand-text">
-          <strong>Dera Karahi</strong>
+          <strong data-brand-name></strong>
           <span>Restaurant POS &amp; Management</span>
         </div>
       </div>
@@ -38,7 +38,8 @@
             id="email"
             name="email"
             type="email"
-            placeholder="admin@derakarahi.pk"
+            placeholder="admin@example.com"
+            data-admin-email-input
             autocomplete="email"
             required
           />
@@ -72,9 +73,9 @@
     <!-- Left POS Sidebar -->
     <aside class="pos-sidebar" aria-label="Admin navigation">
       <div class="pos-sidebar-brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" />
+        <img src="assets/logo.svg" alt="Restaurant logo" data-brand-logo />
         <div>
-          <div class="pos-sidebar-brand-name">Dera Karahi</div>
+          <div class="pos-sidebar-brand-name" data-brand-name></div>
           <div class="pos-sidebar-brand-sub">POS Console</div>
         </div>
       </div>
@@ -197,7 +198,7 @@
               <div class="admin-stat-icon" aria-hidden="true">🍲</div>
               <div class="admin-stat-info">
                 <h3>Restaurant</h3>
-                <div class="stat-value">Dera Karahi</div>
+                <div class="stat-value" data-brand-name></div>
               </div>
             </div>
             <div class="admin-stat-card">
@@ -476,7 +477,7 @@
               </div>
 
               <div class="field">
-                <label for="dish-price">Price (Rs)</label>
+                <label for="dish-price">Price (<span data-currency-symbol>Rs</span>)</label>
                 <input
                   id="dish-price"
                   name="price"
@@ -556,7 +557,7 @@
               </div>
 
               <div class="field">
-                <label for="edit-dish-price">Price (Rs)</label>
+                <label for="edit-dish-price">Price (<span data-currency-symbol>Rs</span>)</label>
                 <input id="edit-dish-price" type="number" min="0" step="1" inputmode="numeric" required />
               </div>
 
@@ -691,7 +692,7 @@
                 <label for="promo-type-select">Type</label>
                 <select id="promo-type-select" name="type">
                   <option value="percent">Percent (%)</option>
-                  <option value="fixed">Fixed (Rs)</option>
+                  <option value="fixed" data-currency-template="Fixed ({currency})">Fixed (Rs)</option>
                 </select>
               </div>
 
@@ -710,7 +711,7 @@
               </div>
 
               <div class="field">
-                <label for="promo-min-order-input">Minimum Order (Rs)</label>
+                <label for="promo-min-order-input">Minimum Order (<span data-currency-symbol>Rs</span>)</label>
                 <input
                   id="promo-min-order-input"
                   name="min_order"
@@ -772,6 +773,7 @@
   <div id="admin-toast-container" class="admin-toast-container" aria-live="assertive"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/restaurant-config.js"></script>
   <script src="js/common.js"></script>
   <script src="js/admin.js"></script>
 </body>

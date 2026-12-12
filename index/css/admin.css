@@ -205,7 +205,7 @@ button {
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: #b91c1c;
+  background: var(--primary-hover);
 }
 
 .btn-danger-outline {

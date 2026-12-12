@@ -210,7 +210,7 @@ input, textarea { font-family: inherit; }
 .hero {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, #a81414 0%, #d92525 55%, #ff8a00 130%);
+  background: linear-gradient(135deg, var(--primary-dark) 0%, var(--primary) 55%, var(--accent) 130%);
   color: #fff;
 }
 .hero::before {
@@ -558,6 +558,9 @@ input, textarea { font-family: inherit; }
 .footer-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; }
 .footer-brand img { width: 40px; height: 40px; }
 .footer-brand strong { color: #fff; font-size: 1.15rem; }
+.footer-social { margin-top: 12px; font-size: 0.88rem; color: #b9a99b; }
+.footer-social a { color: #fff; font-weight: 500; }
+.footer-social a:hover { color: var(--accent); }
 
 .footer-bottom {
   border-top: 1px solid rgba(255,255,255,0.08);

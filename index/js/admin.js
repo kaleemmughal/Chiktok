@@ -293,7 +293,7 @@
       if (typeof window.formatPrice === "function") {
         return window.formatPrice(amount);
       }
-      return "Rs " + amount.toLocaleString("en-PK");
+      return CONFIG.currencySymbol + " " + amount.toLocaleString(CONFIG.currencyLocale || "en-PK");
     }
 
     function normalizeOrderStatus(value) {
@@ -1619,7 +1619,7 @@
             const priceStr =
               typeof window.formatPrice === "function"
                 ? window.formatPrice(item.price)
-                : `Rs ${Number(item.price).toLocaleString("en-PK")}`;
+                : `${CONFIG.currencySymbol} ${Number(item.price).toLocaleString(CONFIG.currencyLocale || "en-PK")}`;
 
             return `
               <tr>
@@ -2972,15 +2972,15 @@
               <input type="number" min="0" step="any" data-b-field="base_delivery_km" value="${val(b.base_delivery_km, 3)}" />
             </div>
             <div class="field">
-              <label>Base Fee (Rs)</label>
+              <label>Base Fee (${escapeHTML(CONFIG.currencySymbol)})</label>
               <input type="number" min="0" step="1" data-b-field="base_delivery_fee" value="${val(b.base_delivery_fee, 150)}" />
             </div>
             <div class="field">
-              <label>Extra km Fee (Rs)</label>
+              <label>Extra km Fee (${escapeHTML(CONFIG.currencySymbol)})</label>
               <input type="number" min="0" step="1" data-b-field="extra_km_fee" value="${val(b.extra_km_fee, 30)}" />
             </div>
             <div class="field">
-              <label>Min Order (Rs)</label>
+              <label>Min Order (${escapeHTML(CONFIG.currencySymbol)})</label>
               <input type="number" min="0" step="1" data-b-field="min_delivery_order" value="${val(b.min_delivery_order, 0)}" />
             </div>
             <div class="field">
@@ -2990,7 +2990,7 @@
               </label>
             </div>
             <div class="field admin-form-span-2" data-b-free-over-wrap ${freeDeliveryEnabled ? "" : "hidden"}>
-              <label>Free delivery on orders of at least (Rs)</label>
+              <label>Free delivery on orders of at least (${escapeHTML(CONFIG.currencySymbol)})</label>
               <input type="number" min="0" step="1" data-b-field="free_delivery_over" value="${freeOverVal}" placeholder="e.g. 1500" />
             </div>
           </div>
@@ -3142,14 +3142,14 @@
         const parsedOver = Number(freeOverRaw);
         if (!Number.isInteger(parsedOver) || parsedOver < 0) {
           return {
-            error: "Free delivery threshold must be a whole number of Rs 0 or more.",
+            error: `Free delivery threshold must be a whole number of ${CONFIG.currencySymbol} 0 or more.`,
           };
         }
         free_delivery_over = parsedOver;
       }
       if (free_delivery_enabled && free_delivery_over === null) {
         return {
-          error: "Please enter the minimum order amount (Rs) for free delivery.",
+          error: `Please enter the minimum order amount (${CONFIG.currencySymbol}) for free delivery.`,
         };
       }
 

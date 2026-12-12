@@ -1,43 +1,65 @@
 /* ============================================================
-   Dera Karahi — shared cart & config utilities
-   Loaded on every page BEFORE page-specific scripts.
+   Shared cart, branding & config utilities
+   Loaded on every page AFTER js/restaurant-config.js and BEFORE
+   page-specific scripts.
    ------------------------------------------------------------
    Important: the cart stored in localStorage contains ONLY
    { id, quantity } pairs. Prices are NEVER persisted client-side
    — they are always resolved from Supabase at render time.
    ============================================================ */
 
-const CART_KEY = "dera-karahi-cart";
-const BRANCH_KEY = "dera-karahi-branch";
-const ORDER_KEY = "dera-karahi-order";
-const FLASH_KEY = "dera-karahi-flash";
+const BASE_CONFIG =
+  typeof window !== "undefined" && window.RESTAURANT_CONFIG
+    ? window.RESTAURANT_CONFIG
+    : {};
 
-const CONFIG = {
-  restaurantName: "Dera Karahi",
-  tagline: "Authentic Desi Karahi, Served Sizzling Hot",
-  currencySymbol: "Rs",
-  supabaseUrl: "https://gwvzjazdwrkuzuijjzrb.supabase.co",
-  supabaseKey: "sb_publishable_2CggYIxbMk87FfYKc2Xt5A_RdNTGjjZ",
+const STORAGE_PREFIX = BASE_CONFIG.storagePrefix || "restaurant-app";
+const CART_KEY = `${STORAGE_PREFIX}-cart`;
+const BRANCH_KEY = `${STORAGE_PREFIX}-branch`;
+const ORDER_KEY = `${STORAGE_PREFIX}-order`;
+const FLASH_KEY = `${STORAGE_PREFIX}-flash`;
 
-  // Ordering rules (edit these freely)
-  deliveryFee: 150,
-  freeDeliveryThreshold: 1500,
-  minOrder: 300,
+const CONFIG = Object.assign(
+  {
+    restaurantName: "Restaurant",
+    websiteName: "Restaurant",
+    tagline: "Freshly Prepared, Served Hot",
+    shortTagline: "Authentic Cuisine",
+    description: "Order freshly prepared food online. Delivery and pickup available.",
+    logoUrl: "assets/logo.svg",
+    colors: {},
+    currencySymbol: "Rs",
+    currencyLocale: "en-PK",
+    supabaseUrl: "",
+    supabaseKey: "",
+    deliveryFee: 150,
+    freeDeliveryThreshold: 1500,
+    minOrder: 300,
+    phone: "",
+    email: "",
+    adminEmailPlaceholder: "admin@example.com",
+    address: "",
+    hours: "",
+    openingHours: [],
+    hero: {},
+    prepTime: "25–35 min",
+    deliveryTime: "40–50 min",
+    emptyCartMessage: "Add some delicious items to get started!",
+    social: {},
+    footerDescription: "",
+    footerCopyrightSuffix: "All rights reserved.",
+    mapDefaultCenter: [33.5651, 73.0169],
+    mapDefaultZoom: 13,
+    mapTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    mapAttribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+  },
+  BASE_CONFIG
+);
 
-  // Restaurant details (placeholder — update later)
-  phone: "+92 300 1234567",
-  email: "hello@derakarahi.pk",
-  address: "Shop #12, G.T. Road, Rawalpindi",
-  hours: "Mon–Sun · 12:00 PM – 12:00 AM",
-  prepTime: "25–35 min",
-  deliveryTime: "40–50 min",
-
-  // Delivery map defaults
-  mapDefaultCenter: [33.5651, 73.0169], // fallback only (Rawalpindi). Edit per client.
-  mapDefaultZoom: 13,
-  mapTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-  mapAttribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-};
+if (typeof window !== "undefined") {
+  window.CONFIG = CONFIG;
+}
 
 /* ---------- Supabase Client ---------- */
 const supabaseClient =
@@ -60,7 +82,176 @@ if (typeof window !== "undefined") {
 
 /* ---------- Formatting ---------- */
 function formatPrice(n) {
-  return CONFIG.currencySymbol + " " + Number(n).toLocaleString("en-PK");
+  const locale = CONFIG.currencyLocale || "en-PK";
+  return CONFIG.currencySymbol + " " + Number(n).toLocaleString(locale);
+}
+
+/* ---------- Central Branding & Theme ---------- */
+function applyBrandTheme() {
+  if (typeof document === "undefined" || !CONFIG.colors) return;
+  const root = document.documentElement;
+  const colorMap = {
+    primary: "--primary",
+    primaryDark: "--primary-dark",
+    primaryDeep: "--primary-deep",
+    primaryHover: "--primary-hover",
+    accent: "--accent",
+    accentSoft: "--accent-soft",
+  };
+  Object.entries(colorMap).forEach(([key, cssVar]) => {
+    if (CONFIG.colors[key]) {
+      root.style.setProperty(cssVar, CONFIG.colors[key]);
+    }
+  });
+}
+
+function applyRestaurantBranding() {
+  if (typeof document === "undefined") return;
+
+  const titleEl = document.querySelector("title[data-page-title]");
+  if (titleEl) {
+    const pageTitle = titleEl.getAttribute("data-page-title");
+    if (pageTitle === "home") {
+      document.title = `${CONFIG.websiteName} — ${CONFIG.tagline} | Order Online`;
+    } else if (pageTitle) {
+      document.title = `${pageTitle} — ${CONFIG.websiteName}`;
+    }
+  }
+
+  const descMeta = document.querySelector('meta[name="description"][data-brand-description]');
+  if (descMeta) {
+    const template = descMeta.getAttribute("data-brand-description");
+    if (template === "home") {
+      descMeta.setAttribute("content", CONFIG.description);
+    } else if (template) {
+      descMeta.setAttribute("content", template.replace(/\{restaurantName\}/g, CONFIG.restaurantName));
+    }
+  }
+
+  if (CONFIG.logoUrl) {
+    document.querySelectorAll('link[rel="icon"]').forEach((link) => {
+      link.setAttribute("href", CONFIG.logoUrl);
+    });
+    document.querySelectorAll("[data-brand-logo]").forEach((img) => {
+      img.setAttribute("src", CONFIG.logoUrl);
+      img.setAttribute("alt", `${CONFIG.restaurantName} logo`);
+    });
+  }
+
+  document.querySelectorAll("[data-brand-name]").forEach((el) => {
+    el.textContent = CONFIG.restaurantName;
+  });
+
+  document.querySelectorAll("[data-brand-tag]").forEach((el) => {
+    el.textContent = CONFIG.shortTagline;
+  });
+
+  document.querySelectorAll("[data-contact-phone]").forEach((el) => {
+    el.textContent = CONFIG.phone;
+  });
+
+  document.querySelectorAll("[data-contact-address]").forEach((el) => {
+    el.textContent = CONFIG.address;
+  });
+
+  document.querySelectorAll("[data-contact-email]").forEach((el) => {
+    el.textContent = CONFIG.email;
+  });
+
+  document.querySelectorAll("[data-admin-email-input]").forEach((el) => {
+    if (CONFIG.adminEmailPlaceholder) {
+      el.setAttribute("placeholder", CONFIG.adminEmailPlaceholder);
+    }
+  });
+
+  const hero = CONFIG.hero || {};
+  document.querySelectorAll("[data-hero-eyebrow]").forEach((el) => {
+    if (hero.eyebrow) el.textContent = hero.eyebrow;
+  });
+  document.querySelectorAll("[data-hero-headline]").forEach((el) => {
+    if (hero.headline) el.textContent = hero.headline;
+  });
+  document.querySelectorAll("[data-hero-subtitle]").forEach((el) => {
+    if (hero.subtitle) el.textContent = hero.subtitle;
+  });
+  document.querySelectorAll("[data-hero-image]").forEach((img) => {
+    if (hero.imageUrl) img.setAttribute("src", hero.imageUrl);
+    if (hero.imageAlt) img.setAttribute("alt", hero.imageAlt);
+  });
+  document.querySelectorAll("[data-stat-prep]").forEach((el) => {
+    el.textContent = CONFIG.prepTime;
+  });
+  document.querySelectorAll("[data-stat-delivery]").forEach((el) => {
+    el.textContent = CONFIG.deliveryTime;
+  });
+  document.querySelectorAll("[data-stat-rating]").forEach((el) => {
+    if (hero.rating) el.textContent = hero.rating;
+  });
+  document.querySelectorAll("[data-cart-empty-text]").forEach((el) => {
+    el.textContent = CONFIG.emptyCartMessage;
+  });
+
+  document.querySelectorAll("[data-footer-description]").forEach((el) => {
+    el.textContent = CONFIG.footerDescription;
+  });
+
+  document.querySelectorAll("[data-footer-hours]").forEach((ul) => {
+    if (Array.isArray(CONFIG.openingHours) && CONFIG.openingHours.length > 0) {
+      ul.innerHTML = CONFIG.openingHours.map((line) => `<li>${escapeHTML(line)}</li>`).join("");
+    }
+  });
+
+  document.querySelectorAll("[data-footer-social]").forEach((wrap) => {
+    const labels = {
+      instagram: "Instagram",
+      facebook: "Facebook",
+      whatsapp: "WhatsApp",
+      tiktok: "TikTok",
+    };
+    const links = Object.entries(CONFIG.social || {})
+      .filter(([, url]) => typeof url === "string" && url.trim() !== "")
+      .map(
+        ([key, url]) =>
+          `<a href="${escapeHTML(url.trim())}" target="_blank" rel="noopener noreferrer">${escapeHTML(
+            labels[key] || key
+          )}</a>`
+      );
+    if (links.length > 0) {
+      wrap.innerHTML = links.join(" · ");
+      wrap.hidden = false;
+    } else {
+      wrap.hidden = true;
+    }
+  });
+
+  const year = new Date().getFullYear();
+  document.querySelectorAll("[data-footer-copyright]").forEach((el) => {
+    const suffix = CONFIG.footerCopyrightSuffix ? ` ${CONFIG.footerCopyrightSuffix}` : "";
+    el.innerHTML = `© <span id="year">${year}</span> ${escapeHTML(CONFIG.restaurantName)}.${escapeHTML(suffix)}`;
+  });
+
+  document.querySelectorAll("[data-currency-symbol]").forEach((el) => {
+    el.textContent = CONFIG.currencySymbol;
+  });
+  document.querySelectorAll("[data-currency-template]").forEach((el) => {
+    const tpl = el.getAttribute("data-currency-template");
+    if (tpl) el.textContent = tpl.replace(/\{currency\}/g, CONFIG.currencySymbol);
+  });
+  document.querySelectorAll("[data-zero-price]").forEach((el) => {
+    el.textContent = formatPrice(0);
+  });
+  document.querySelectorAll("[data-negative-zero-price]").forEach((el) => {
+    el.textContent = "-" + formatPrice(0);
+  });
+}
+
+applyBrandTheme();
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", applyRestaurantBranding);
+  } else {
+    applyRestaurantBranding();
+  }
 }
 
 function escapeHTML(str) {

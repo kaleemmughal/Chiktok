@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Checkout — Dera Karahi</title>
-  <meta name="description" content="Complete your Dera Karahi order." />
+  <title data-page-title="Checkout">Checkout</title>
+  <meta name="description" data-brand-description="Complete your {restaurantName} order." content="Complete your order." />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,10 +17,10 @@
   <header class="site-header site-header--simple">
     <div class="container header-main">
       <a href="index.html" class="brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" class="brand-logo" />
+        <img src="assets/logo.svg" alt="Restaurant logo" class="brand-logo" data-brand-logo />
         <span class="brand-text">
-          <span class="brand-name">Dera Karahi</span>
-          <span class="brand-tag">Desi Karahi &amp; BBQ</span>
+          <span class="brand-name" data-brand-name></span>
+          <span class="brand-tag" data-brand-tag></span>
         </span>
       </a>
       <div class="branch-pill-slot" data-branch-pill hidden></div>
@@ -103,7 +103,7 @@
               </div>
 
               <button type="submit" class="btn btn-primary btn-block" id="placeOrder">
-                Place Order · <span id="placeOrderTotal">Rs 0</span>
+                Place Order · <span id="placeOrderTotal" data-zero-price>0</span>
               </button>
               <p id="placeOrderHint" class="place-order-hint" role="status" aria-live="polite" hidden></p>
               <div id="checkoutError" class="form-error" role="alert" aria-live="assertive" hidden></div>
@@ -124,10 +124,10 @@
               <button type="button" class="link-btn" id="promoRemoveBtn" hidden>Remove</button>
             </div>
             <div class="summary-totals">
-              <div><span>Subtotal</span><span id="summarySubtotal">Rs 0</span></div>
-              <div><span>Delivery fee</span><span id="summaryFee">Rs 0</span></div>
-              <div id="summaryDiscountRow" class="summary-discount" hidden><span id="summaryDiscountLabel">Discount</span><span id="summaryDiscount">-Rs 0</span></div>
-              <div class="summary-total"><span>Total</span><span id="summaryTotal">Rs 0</span></div>
+              <div><span>Subtotal</span><span id="summarySubtotal" data-zero-price>0</span></div>
+              <div><span>Delivery fee</span><span id="summaryFee" data-zero-price>0</span></div>
+              <div id="summaryDiscountRow" class="summary-discount" hidden><span id="summaryDiscountLabel">Discount</span><span id="summaryDiscount" data-negative-zero-price>-0</span></div>
+              <div class="summary-total"><span>Total</span><span id="summaryTotal" data-zero-price>0</span></div>
             </div>
             <p class="summary-note">Pay on delivery / pickup · No online payment required</p>
           </aside>
@@ -137,10 +137,11 @@
   </main>
 
   <footer class="site-footer">
-    <div class="footer-bottom">© <span id="year"></span> Dera Karahi. All rights reserved.</div>
+    <div class="footer-bottom" data-footer-copyright>© <span id="year"></span></div>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/restaurant-config.js"></script>
   <script src="js/common.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/branch.js"></script>

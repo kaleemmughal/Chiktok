@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>My Profile | Dera Karahi</title>
-  <meta name="description" content="View your past Dera Karahi orders, reorder favourites, and manage saved delivery addresses." />
+  <title data-page-title="My Profile">My Profile</title>
+  <meta name="description" data-brand-description="View your past {restaurantName} orders, reorder favourites, and manage saved delivery addresses." content="View your past orders, reorder favourites, and manage saved delivery addresses." />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,10 +16,10 @@
   <header class="site-header site-header--simple">
     <div class="container header-main">
       <a href="index.html" class="brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" class="brand-logo" />
+        <img src="assets/logo.svg" alt="Restaurant logo" class="brand-logo" data-brand-logo />
         <span class="brand-text">
-          <span class="brand-name">Dera Karahi</span>
-          <span class="brand-tag">Desi Karahi &amp; BBQ</span>
+          <span class="brand-name" data-brand-name></span>
+          <span class="brand-tag" data-brand-tag></span>
         </span>
       </a>
       <nav class="site-nav" aria-label="Primary"><a href="index.html#menu">Menu</a></nav>
@@ -117,10 +117,11 @@
   </main>
 
   <footer class="site-footer">
-    <div class="footer-bottom">© <span id="year"></span> Dera Karahi. All rights reserved.</div>
+    <div class="footer-bottom" data-footer-copyright>© <span id="year"></span></div>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/restaurant-config.js"></script>
   <script src="js/common.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/my-orders.js"></script>

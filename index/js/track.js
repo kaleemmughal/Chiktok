@@ -326,7 +326,7 @@ function buildPickupNote() {
   note.appendChild(makeElement("strong", "", "Pickup order. "));
   note.appendChild(
     document.createTextNode(
-      "Please collect your order from Dera Karahi when preparation is complete. It stays marked as Delivered once you pick it up."
+      `Please collect your order from ${CONFIG.restaurantName} when preparation is complete. It stays marked as Delivered once you pick it up.`
     )
   );
   return note;

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Order Confirmed — Dera Karahi</title>
-  <meta name="description" content="Your Dera Karahi order has been confirmed." />
+  <title data-page-title="Order Confirmed">Order Confirmed</title>
+  <meta name="description" data-brand-description="Your {restaurantName} order has been confirmed." content="Your order has been confirmed." />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,10 +16,10 @@
   <header class="site-header site-header--simple">
     <div class="container header-main">
       <a href="index.html" class="brand">
-        <img src="assets/logo.svg" alt="Dera Karahi logo" class="brand-logo" />
+        <img src="assets/logo.svg" alt="Restaurant logo" class="brand-logo" data-brand-logo />
         <span class="brand-text">
-          <span class="brand-name">Dera Karahi</span>
-          <span class="brand-tag">Desi Karahi &amp; BBQ</span>
+          <span class="brand-name" data-brand-name></span>
+          <span class="brand-tag" data-brand-tag></span>
         </span>
       </a>
       <a href="index.html" class="btn btn-ghost">← Back to menu</a>
@@ -35,10 +35,11 @@
   </main>
 
   <footer class="site-footer">
-    <div class="footer-bottom">© <span id="year"></span> Dera Karahi. All rights reserved.</div>
+    <div class="footer-bottom" data-footer-copyright>© <span id="year"></span></div>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/restaurant-config.js"></script>
   <script src="js/common.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/confirmation.js"></script>

@@ -116,7 +116,7 @@ function renderEmptyCheckout() {
     <div class="empty-state">
       <span class="emoji">🛒</span>
       <h1>Your cart is empty</h1>
-      <p>Add some delicious karahi before checking out.</p>
+      <p>${escapeHTML(CONFIG.emptyCartMessage || "Add some delicious items before checking out.")}</p>
       <a href="index.html" class="btn btn-primary">Browse Menu</a>
     </div>`;
 }
