@@ -84,11 +84,45 @@ function applyStoreStatus() {
       ? BranchStore.getGlobalAccepting()
       : true;
 
+  const hoursStatus =
+    activeBranch && typeof window.getBranchOpenStatus === "function"
+      ? window.getBranchOpenStatus(activeBranch)
+      : { isOpen: true, hoursText: "", nextOpenText: "" };
+
+  const closedByHours =
+    globalAccepting &&
+    activeBranch !== null &&
+    activeBranch.accepting_orders !== false &&
+    !hoursStatus.isOpen;
+
   storeIsClosed =
-    !globalAccepting || (activeBranch !== null && activeBranch.accepting_orders === false);
+    !globalAccepting ||
+    (activeBranch !== null && activeBranch.accepting_orders === false) ||
+    closedByHours;
 
   const banner = document.getElementById("storeClosedBanner");
-  if (banner) banner.hidden = !storeIsClosed;
+  if (banner) {
+    banner.hidden = !storeIsClosed;
+    const titleEl = banner.querySelector("strong");
+    const descEl = banner.querySelector("p");
+    if (titleEl && descEl) {
+      if (closedByHours) {
+        const bName = activeBranch.name || "This branch";
+        titleEl.textContent = `${bName} is currently closed`;
+        const parts = [];
+        if (hoursStatus.hoursText) parts.push(`Opening hours: ${hoursStatus.hoursText}.`);
+        if (hoursStatus.nextOpenText) parts.push(`${hoursStatus.nextOpenText}.`);
+        if (parts.length === 0) {
+          parts.push("This branch is outside its opening hours right now.");
+        }
+        descEl.textContent = parts.join(" ");
+      } else {
+        titleEl.textContent = "We are currently closed for orders";
+        descEl.textContent =
+          "Our kitchen is not accepting new orders right now. Please check back during opening hours.";
+      }
+    }
+  }
 
   const checkoutBtn = document.getElementById("checkoutBtn");
   if (!checkoutBtn) return;

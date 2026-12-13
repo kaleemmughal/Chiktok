@@ -330,6 +330,11 @@
     cityBranches.forEach((branch) => {
       const isSelected = activeBranch && Number(activeBranch.id) === Number(branch.id);
       const isAccepting = branch.accepting_orders !== false;
+      const hoursStatus =
+        typeof window.getBranchOpenStatus === "function"
+          ? window.getBranchOpenStatus(branch)
+          : { isOpen: true, nextOpenText: "" };
+      const isOpenNow = isAccepting && hoursStatus.isOpen;
 
       const row = document.createElement("button");
       row.type = "button";
@@ -345,8 +350,16 @@
 
       const badge = document.createElement("span");
       badge.className =
-        "branch-badge " + (isAccepting ? "branch-badge--open" : "branch-badge--closed");
-      badge.textContent = isAccepting ? "Accepting orders" : "Not accepting orders";
+        "branch-badge " + (isOpenNow ? "branch-badge--open" : "branch-badge--closed");
+      if (!isAccepting) {
+        badge.textContent = "Not accepting orders";
+      } else if (!hoursStatus.isOpen) {
+        badge.textContent = hoursStatus.nextOpenText
+          ? `Closed · ${hoursStatus.nextOpenText}`
+          : "Closed";
+      } else {
+        badge.textContent = "Accepting orders";
+      }
       top.appendChild(badge);
 
       row.appendChild(top);
@@ -455,6 +468,43 @@
     return true;
   }
 
+  async function refreshActiveBranch() {
+    const client = window.supabaseClient;
+    if (!client) return activeBranch;
+
+    const settingsRes = await client
+      .from("settings")
+      .select("key, value")
+      .in("key", ["accepting_orders"]);
+
+    if (!settingsRes.error && Array.isArray(settingsRes.data)) {
+      const row = settingsRes.data.find((r) => r && r.key === "accepting_orders");
+      if (row) {
+        globalAccepting = String(row.value) === "true";
+      }
+    }
+
+    if (!activeBranch || activeBranch.id == null) return activeBranch;
+
+    const { data, error } = await client
+      .from("branches")
+      .select(
+        "id, name, slug, city, address, phone, open_time, close_time, is_active, accepting_orders, sort_order, lat, lng, max_delivery_km, base_delivery_km, base_delivery_fee, extra_km_fee, min_delivery_order, free_delivery_enabled, free_delivery_over"
+      )
+      .eq("id", activeBranch.id)
+      .maybeSingle();
+
+    if (!error && data) {
+      activeBranch = data;
+      const idx = allBranches.findIndex((b) => Number(b.id) === Number(data.id));
+      if (idx !== -1) allBranches[idx] = data;
+      renderBranchPill();
+      syncBranchFooter();
+    }
+
+    return activeBranch;
+  }
+
   /* ---------- Exports ---------- */
   window.initBranchContext = initBranchContext;
   window.getEffectiveMenu = getEffectiveMenu;
@@ -464,6 +514,7 @@
     isMultiMode: () => multiMode,
     openBranchPicker,
     selectBranchById,
+    refreshActiveBranch,
     onBranchChange: (cb) => {
       if (typeof cb === "function") changeListeners.add(cb);
       return () => changeListeners.delete(cb);

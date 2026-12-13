@@ -13,6 +13,7 @@ let deliveryQuote = null;
 let total = 0;
 let isSubmitting = false;
 let isStoreClosed = false;
+let storeClosedReason = "We are currently closed for orders.";
 let hasUnavailableItems = false;
 let savedAddresses = [];
 let isSignedInCustomer = false;
@@ -291,11 +292,56 @@ function applyStoreStatus() {
       ? BranchStore.getGlobalAccepting()
       : true;
 
+  const hoursStatus =
+    activeBranch && typeof window.getBranchOpenStatus === "function"
+      ? window.getBranchOpenStatus(activeBranch)
+      : { isOpen: true, hoursText: "", nextOpenText: "" };
+
+  const closedByHours =
+    globalAccepting &&
+    activeBranch !== null &&
+    activeBranch.accepting_orders !== false &&
+    !hoursStatus.isOpen;
+
   isStoreClosed =
-    !globalAccepting || (activeBranch !== null && activeBranch.accepting_orders === false);
+    !globalAccepting ||
+    (activeBranch !== null && activeBranch.accepting_orders === false) ||
+    closedByHours;
+
+  if (closedByHours) {
+    const bName = activeBranch.name || "This branch";
+    const parts = [`${bName} is currently closed.`];
+    if (hoursStatus.hoursText) parts.push(`Opening hours: ${hoursStatus.hoursText}.`);
+    if (hoursStatus.nextOpenText) parts.push(`${hoursStatus.nextOpenText}.`);
+    storeClosedReason = parts.join(" ");
+  } else if (activeBranch !== null && activeBranch.accepting_orders === false) {
+    storeClosedReason = `${activeBranch.name || "This branch"} is not accepting orders right now.`;
+  } else {
+    storeClosedReason = "We are currently closed for orders.";
+  }
 
   const banner = document.getElementById("storeClosedBanner");
-  if (banner) banner.hidden = !isStoreClosed;
+  if (banner) {
+    banner.hidden = !isStoreClosed;
+    const titleEl = banner.querySelector("strong");
+    const descEl = banner.querySelector("p");
+    if (titleEl && descEl) {
+      if (closedByHours) {
+        titleEl.textContent = `${activeBranch.name || "This branch"} is currently closed`;
+        const parts = [];
+        if (hoursStatus.hoursText) parts.push(`Opening hours: ${hoursStatus.hoursText}.`);
+        if (hoursStatus.nextOpenText) parts.push(`${hoursStatus.nextOpenText}.`);
+        if (parts.length === 0) {
+          parts.push("This branch is outside its opening hours right now.");
+        }
+        descEl.textContent = parts.join(" ");
+      } else {
+        titleEl.textContent = "We are currently closed for orders";
+        descEl.textContent =
+          "Our kitchen is not accepting new orders right now. Please check back during opening hours.";
+      }
+    }
+  }
 
   updatePlaceOrderButton();
 }
@@ -307,7 +353,7 @@ function updatePlaceOrderButton() {
 
   let blockReason = "";
   if (isStoreClosed) {
-    blockReason = "We are currently closed for orders.";
+    blockReason = storeClosedReason;
   } else if (hasUnavailableItems) {
     blockReason = "Remove unavailable items from your cart before ordering.";
   } else if (orderType === "delivery" && !deliveryPin) {
@@ -558,6 +604,9 @@ function renderBranchSuggestion(activeBranch) {
     const b = all[i];
     if (!b || (activeId !== null && Number(b.id) === activeId)) continue;
     if (b.accepting_orders === false) continue;
+    if (typeof window.getBranchOpenStatus === "function" && !window.getBranchOpenStatus(b).isOpen) {
+      continue;
+    }
 
     const bLat = toFiniteCoord(b.lat);
     const bLng = toFiniteCoord(b.lng);
@@ -1152,15 +1201,34 @@ async function placeOrder() {
   }
   isSubmitting = true;
 
+  const btn = document.getElementById("placeOrder");
+  const originalLabel = btn.innerHTML;
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.textContent = "Checking availability…";
+
+  try {
+    if (window.BranchStore && typeof BranchStore.refreshActiveBranch === "function") {
+      await BranchStore.refreshActiveBranch();
+    }
+  } catch (e) {
+    /* ignore refresh error; server will enforce authoritatively */
+  }
+  applyStoreStatus();
+  if (isStoreClosed) {
+    isSubmitting = false;
+    btn.removeAttribute("aria-busy");
+    btn.innerHTML = originalLabel;
+    updatePlaceOrderButton();
+    showFormError(storeClosedReason);
+    return;
+  }
+
   const activeBranch =
     window.BranchStore && typeof BranchStore.getActiveBranch === "function"
       ? BranchStore.getActiveBranch()
       : null;
 
-  const btn = document.getElementById("placeOrder");
-  const originalLabel = btn.innerHTML;
-  btn.disabled = true;
-  btn.setAttribute("aria-busy", "true");
   btn.textContent = "Placing order…";
 
   const payload = {

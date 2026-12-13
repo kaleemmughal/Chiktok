@@ -247,7 +247,7 @@ export async function onRequestPost(context) {
   }
 
   const branchRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=id,name,is_active,accepting_orders,lat,lng,max_delivery_km,base_delivery_km,base_delivery_fee,extra_km_fee,min_delivery_order,free_delivery_enabled,free_delivery_over`,
+    `${env.SUPABASE_URL}/rest/v1/branches?id=eq.${branchId}&select=id,name,is_active,accepting_orders,open_time,close_time,lat,lng,max_delivery_km,base_delivery_km,base_delivery_fee,extra_km_fee,min_delivery_order,free_delivery_enabled,free_delivery_over`,
     {
       headers: {
         apikey: env.SUPABASE_SECRET_KEY,
@@ -275,6 +275,17 @@ export async function onRequestPost(context) {
   if (!branch.accepting_orders) {
     return Response.json(
       { error: `Sorry, ${branch.name} is not accepting orders right now.` },
+      { status: 400 }
+    );
+  }
+
+  const hoursStatus = checkBranchOpeningHours(branch.open_time, branch.close_time);
+  if (!hoursStatus.isOpen) {
+    const parts = [`Sorry, ${branch.name} is currently closed.`];
+    if (hoursStatus.hoursText) parts.push(`Opening hours: ${hoursStatus.hoursText}.`);
+    if (hoursStatus.nextOpenText) parts.push(`${hoursStatus.nextOpenText}.`);
+    return Response.json(
+      { error: parts.join(" "), code: "branch_closed_hours" },
       { status: 400 }
     );
   }
@@ -585,4 +596,80 @@ export async function onRequestPost(context) {
     },
     { status: 201 }
   );
+}
+
+/* ---------- Opening Hours Helpers (Asia/Karachi) ---------- */
+function parseTimeToMinutes(timeStr) {
+  if (timeStr === null || timeStr === undefined) return null;
+  const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function formatTimeLabel(timeStr) {
+  const mins = parseTimeToMinutes(timeStr);
+  if (mins === null) return "";
+  const h24 = Math.floor(mins / 60);
+  const m = String(mins % 60).padStart(2, "0");
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${m} ${period}`;
+}
+
+function getKarachiMinutesNow(nowDate = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Karachi",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(nowDate);
+  const hourPart = parts.find((p) => p.type === "hour")?.value;
+  const minPart = parts.find((p) => p.type === "minute")?.value;
+  let hour = Number(hourPart);
+  const minute = Number(minPart);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  if (hour === 24) hour = 0;
+  return hour * 60 + minute;
+}
+
+function checkBranchOpeningHours(openTime, closeTime, nowDate = new Date()) {
+  const openMin = parseTimeToMinutes(openTime);
+  const closeMin = parseTimeToMinutes(closeTime);
+  const openLabel = formatTimeLabel(openTime);
+  const closeLabel = formatTimeLabel(closeTime);
+  const hoursText = openLabel && closeLabel ? `${openLabel} – ${closeLabel}` : "";
+
+  if (openMin === null || closeMin === null) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  // Identical open_time and close_time represents a zero-length window (closed, not 24-hour open).
+  if (openMin === closeMin) {
+    return { isOpen: false, hoursText, nextOpenText: "" };
+  }
+
+  const nowMin = getKarachiMinutesNow(nowDate);
+  if (nowMin === null) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  const isOvernight = openMin > closeMin;
+  const isOpen = isOvernight
+    ? nowMin >= openMin || nowMin < closeMin
+    : nowMin >= openMin && nowMin < closeMin;
+
+  if (isOpen) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  const opensToday = nowMin < openMin;
+  const nextOpenText = openLabel
+    ? `Opens ${opensToday ? "today" : "tomorrow"} at ${openLabel}`
+    : "";
+
+  return { isOpen: false, hoursText, nextOpenText };
 }

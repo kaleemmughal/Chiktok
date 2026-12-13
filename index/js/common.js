@@ -276,6 +276,79 @@ function formatBranchHoursRange(openTime, closeTime) {
   return open || close || "";
 }
 
+function getKarachiMinutesNow(nowDate = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Karachi",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(nowDate);
+    const hourPart = parts.find((p) => p.type === "hour")?.value;
+    const minPart = parts.find((p) => p.type === "minute")?.value;
+    let hour = Number(hourPart);
+    const minute = Number(minPart);
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+    if (hour === 24) hour = 0;
+    return hour * 60 + minute;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseTimeToMinutes(timeStr) {
+  const raw = cleanBranchText(timeStr);
+  if (!raw) return null;
+  const match = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function getBranchOpenStatus(branch, nowDate = new Date()) {
+  if (!branch) {
+    return { isOpen: true, hoursText: "", nextOpenText: "" };
+  }
+
+  const openMin = parseTimeToMinutes(branch.open_time);
+  const closeMin = parseTimeToMinutes(branch.close_time);
+  const hoursText = formatBranchHoursRange(branch.open_time, branch.close_time);
+
+  if (openMin === null || closeMin === null) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  // Identical open_time and close_time represents a zero-length window (closed, not 24-hour open).
+  if (openMin === closeMin) {
+    return { isOpen: false, hoursText, nextOpenText: "" };
+  }
+
+  const nowMin = getKarachiMinutesNow(nowDate);
+  if (nowMin === null) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  const isOvernight = openMin > closeMin;
+  const isOpen = isOvernight
+    ? nowMin >= openMin || nowMin < closeMin
+    : nowMin >= openMin && nowMin < closeMin;
+
+  if (isOpen) {
+    return { isOpen: true, hoursText, nextOpenText: "" };
+  }
+
+  const openLabel = formatBranchTime(branch.open_time);
+  const opensToday = nowMin < openMin;
+  const nextOpenText = openLabel
+    ? `Opens ${opensToday ? "today" : "tomorrow"} at ${openLabel}`
+    : "";
+
+  return { isOpen: false, hoursText, nextOpenText };
+}
+
 function saveCachedBranchInfo(branch) {
   try {
     if (!branch || branch.id == null) {
@@ -413,6 +486,7 @@ if (typeof window !== "undefined") {
   window.applyBranchFooter = applyBranchFooter;
   window.saveCachedBranchInfo = saveCachedBranchInfo;
   window.readCachedBranchInfo = readCachedBranchInfo;
+  window.getBranchOpenStatus = getBranchOpenStatus;
 }
 
 applyBrandTheme();
