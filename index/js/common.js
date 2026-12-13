@@ -70,6 +70,16 @@ const supabaseClient =
 
 if (typeof window !== "undefined") {
   window.supabaseClient = supabaseClient;
+  window.__passwordRecoveryActive = false;
+  if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === "function") {
+    supabaseClient.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        window.__passwordRecoveryActive = true;
+      } else if (event === "SIGNED_OUT") {
+        window.__passwordRecoveryActive = false;
+      }
+    });
+  }
   // Also expose helper on window.supabase for browser console access
   if (window.supabase && supabaseClient) {
     if (!window.supabase.from) {

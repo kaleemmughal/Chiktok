@@ -42,8 +42,8 @@
       const url = new URL(raw, window.location.href);
       if (url.origin !== window.location.origin) return DEFAULT_REDIRECT;
       if (!/\.html?$/i.test(url.pathname)) return DEFAULT_REDIRECT;
-      // Never bounce back to the login page (would hide the signed-in state).
-      if (/\/login\.html$/i.test(url.pathname)) return DEFAULT_REDIRECT;
+      // Never bounce back to login or reset-password pages.
+      if (/\/(login|reset-password)\.html$/i.test(url.pathname)) return DEFAULT_REDIRECT;
       return url.pathname + url.search + url.hash;
     } catch (err) {
       return DEFAULT_REDIRECT;
@@ -131,7 +131,7 @@
   /* ---------- Shared header widget ---------- */
   function loginHref() {
     const path = window.location.pathname || "/index.html";
-    if (/\/login\.html?$/i.test(path)) return "login.html";
+    if (/\/(login|reset-password)\.html?$/i.test(path)) return "login.html";
 
     const here = path + window.location.search + window.location.hash;
     return "login.html?redirect=" + encodeURIComponent(here);
@@ -139,7 +139,7 @@
 
   function signupHref() {
     const path = window.location.pathname || "/index.html";
-    if (/\/login\.html?$/i.test(path)) return "login.html?mode=signup";
+    if (/\/(login|reset-password)\.html?$/i.test(path)) return "login.html?mode=signup";
 
     const here = path + window.location.search + window.location.hash;
     return "login.html?mode=signup&redirect=" + encodeURIComponent(here);
@@ -270,6 +270,7 @@
     const signedInEl = document.getElementById("authSignedIn");
     const signedInAs = document.getElementById("authSignedInAs");
     const continueLink = document.getElementById("authContinue");
+    const forgotLink = document.getElementById("forgotPasswordLink");
     const titleEl = document.getElementById("authTitle");
     const subtitleEl = document.getElementById("authSubtitle");
     const toggleEl = page.querySelector(".auth-toggle");
@@ -277,6 +278,12 @@
     const panels = Array.prototype.slice.call(page.querySelectorAll("[data-auth-panel]"));
 
     if (continueLink) continueLink.href = redirectTo;
+    if (forgotLink) {
+      const rawRedirect = new URLSearchParams(window.location.search).get("redirect");
+      if (rawRedirect) {
+        forgotLink.href = "reset-password.html?redirect=" + encodeURIComponent(rawRedirect);
+      }
+    }
 
     function hideMessages() {
       if (errorEl) {
@@ -706,6 +713,346 @@
     }
   });
 
+  /* ---------- Password recovery page (reset-password.html) ---------- */
+  function initResetPasswordPage() {
+    const page = document.querySelector("[data-reset-page]");
+    if (!page) return;
+
+    const supabase = getClient();
+    const titleEl = document.getElementById("resetTitle");
+    const subtitleEl = document.getElementById("resetSubtitle");
+    const errorEl = document.getElementById("resetError");
+    const noticeEl = document.getElementById("resetNotice");
+    const verifyingEl = document.getElementById("resetVerifying");
+    const requestPanel = document.getElementById("resetRequestPanel");
+    const invalidPanel = document.getElementById("resetInvalidPanel");
+    const updatePanel = document.getElementById("resetUpdatePanel");
+    const successPanel = document.getElementById("resetSuccessPanel");
+    const requestForm = document.getElementById("resetRequestForm");
+    const updateForm = document.getElementById("resetUpdateForm");
+    const requestNewBtn = document.getElementById("requestNewResetBtn");
+    const backToLoginLink = document.getElementById("resetBackToLogin");
+    const returnToLoginLink = document.getElementById("resetReturnToLogin");
+
+    const rawRedirect = new URLSearchParams(window.location.search).get("redirect");
+    const loginUrl = rawRedirect
+      ? "login.html?redirect=" + encodeURIComponent(rawRedirect)
+      : "login.html";
+    if (backToLoginLink) backToLoginLink.href = loginUrl;
+    if (returnToLoginLink) returnToLoginLink.href = loginUrl;
+
+    function hideMessages() {
+      if (errorEl) {
+        errorEl.textContent = "";
+        errorEl.hidden = true;
+      }
+      if (noticeEl) {
+        noticeEl.textContent = "";
+        noticeEl.hidden = true;
+      }
+    }
+
+    function showError(message) {
+      hideMessages();
+      if (errorEl) {
+        errorEl.textContent = message;
+        errorEl.hidden = false;
+      }
+    }
+
+    function showNotice(message) {
+      hideMessages();
+      if (noticeEl) {
+        noticeEl.textContent = message;
+        noticeEl.hidden = false;
+      }
+    }
+
+    function clearFieldErrors() {
+      Array.prototype.forEach.call(page.querySelectorAll(".field.has-error"), function (field) {
+        field.classList.remove("has-error");
+      });
+    }
+
+    function setBusy(form, busy, busyLabel) {
+      if (!form) return;
+      const btn = form.querySelector('button[type="submit"]');
+      if (!btn) return;
+      if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+      btn.disabled = busy;
+      btn.setAttribute("aria-busy", busy ? "true" : "false");
+      btn.textContent = busy ? busyLabel : btn.dataset.label;
+    }
+
+    function markInvalid(input, message) {
+      if (input) {
+        const field = input.closest(".field");
+        if (field) field.classList.add("has-error");
+        input.focus();
+      }
+      showError(message);
+      return false;
+    }
+
+    function showPanel(panelName) {
+      if (verifyingEl) verifyingEl.hidden = panelName !== "verifying";
+      if (requestPanel) requestPanel.hidden = panelName !== "request";
+      if (invalidPanel) invalidPanel.hidden = panelName !== "invalid";
+      if (updatePanel) updatePanel.hidden = panelName !== "update";
+      if (successPanel) successPanel.hidden = panelName !== "success";
+      clearFieldErrors();
+
+      if (panelName === "request") {
+        if (titleEl) titleEl.textContent = "Forgot your password?";
+        if (subtitleEl) {
+          subtitleEl.textContent =
+            "Enter your email address and we'll send you a link to reset your password.";
+        }
+      } else if (panelName === "verifying") {
+        if (titleEl) titleEl.textContent = "Checking reset link";
+        if (subtitleEl) subtitleEl.textContent = "Please wait a moment…";
+      } else if (panelName === "invalid") {
+        if (titleEl) titleEl.textContent = "Reset link unavailable";
+        if (subtitleEl) subtitleEl.textContent = "This link cannot be used to reset your password.";
+      } else if (panelName === "update") {
+        if (titleEl) titleEl.textContent = "Set a new password";
+        if (subtitleEl) subtitleEl.textContent = "Choose a strong password for your account.";
+      } else if (panelName === "success") {
+        if (titleEl) titleEl.textContent = "All set!";
+        if (subtitleEl) subtitleEl.textContent = "Your password has been updated.";
+      }
+    }
+
+    function cleanUrl() {
+      try {
+        window.history.replaceState(null, "", "reset-password.html");
+      } catch (e) {
+        /* ignore history errors */
+      }
+    }
+
+    function parseAuthParams() {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashRaw = window.location.hash ? window.location.hash.replace(/^#/, "") : "";
+      const hashParams = new URLSearchParams(hashRaw);
+      return {
+        error: searchParams.get("error") || hashParams.get("error") || "",
+        errorCode: searchParams.get("error_code") || hashParams.get("error_code") || "",
+        errorDescription:
+          searchParams.get("error_description") || hashParams.get("error_description") || "",
+        type: searchParams.get("type") || hashParams.get("type") || "",
+        hasAccessToken: Boolean(hashParams.get("access_token")),
+        hasCode: Boolean(searchParams.get("code")),
+      };
+    }
+
+    page.addEventListener("input", function (event) {
+      const field = event.target.closest(".field");
+      if (field) field.classList.remove("has-error");
+      hideMessages();
+    });
+
+    if (requestNewBtn) {
+      requestNewBtn.addEventListener("click", function () {
+        hideMessages();
+        cleanUrl();
+        showPanel("request");
+        const emailInput = document.getElementById("resetEmail");
+        if (emailInput) emailInput.focus();
+      });
+    }
+
+    if (!supabase) {
+      showPanel("request");
+      showError(
+        "Password recovery is unavailable right now. Please refresh the page and try again."
+      );
+      if (requestForm) {
+        const btn = requestForm.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+      }
+      return;
+    }
+
+    if (requestForm) {
+      requestForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        hideMessages();
+
+        const emailInput = document.getElementById("resetEmail");
+        const email = emailInput ? emailInput.value.trim() : "";
+
+        if (!email) return markInvalid(emailInput, "Please enter your email address.");
+        if (!EMAIL_RE.test(email)) {
+          return markInvalid(emailInput, "Please enter a valid email address.");
+        }
+
+        setBusy(requestForm, true, "Sending link…");
+
+        try {
+          const redirectTo = new URL("reset-password.html", window.location.href).href;
+          const { error } = await supabase.auth.resetPasswordForEmail(email, {
+            redirectTo: redirectTo,
+          });
+
+          if (error) {
+            const msg = String(error.message || "").toLowerCase();
+            if (msg.indexOf("rate limit") !== -1 || msg.indexOf("too many") !== -1) {
+              throw new Error("Too many attempts. Please wait a moment and try again.");
+            }
+            if (msg.indexOf("failed to fetch") !== -1 || msg.indexOf("network") !== -1) {
+              throw new Error("Could not reach the server. Please check your connection and try again.");
+            }
+          }
+
+          // Neutral confirmation message: never reveal whether the email is registered.
+          showNotice(
+            "If an account exists for that email address, we've sent a password reset link. Please check your inbox and spam folder."
+          );
+          requestForm.reset();
+        } catch (err) {
+          showError(err.message || "Could not send reset link. Please try again.");
+        } finally {
+          setBusy(requestForm, false);
+        }
+      });
+    }
+
+    if (updateForm) {
+      updateForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        hideMessages();
+
+        const newPasswordInput = document.getElementById("newPassword");
+        const confirmInput = document.getElementById("confirmPassword");
+        const newPassword = newPasswordInput ? newPasswordInput.value : "";
+        const confirmPassword = confirmInput ? confirmInput.value : "";
+
+        if (newPassword.length < 6) {
+          return markInvalid(newPasswordInput, "Password must be at least 6 characters.");
+        }
+        if (newPassword !== confirmPassword) {
+          return markInvalid(confirmInput, "Passwords do not match. Please re-enter them.");
+        }
+
+        setBusy(updateForm, true, "Updating password…");
+
+        try {
+          const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+          if (sessionErr || !sessionData || !sessionData.session) {
+            throw new Error(
+              "Your password reset session has expired. Please request a new reset link."
+            );
+          }
+
+          const { error } = await supabase.auth.updateUser({
+            password: newPassword,
+          });
+          if (error) throw error;
+
+          window.__passwordRecoveryActive = false;
+          updateForm.reset();
+          cleanUrl();
+
+          try {
+            await supabase.auth.signOut();
+          } catch (e) {
+            /* ignore signOut errors */
+          }
+
+          hideMessages();
+          showPanel("success");
+        } catch (err) {
+          const msg = String((err && err.message) || err || "");
+          const lower = msg.toLowerCase();
+          if (lower.indexOf("different from the old password") !== -1) {
+            showError("Your new password must be different from your current password.");
+          } else if (lower.indexOf("at least 6") !== -1) {
+            showError("Password must be at least 6 characters.");
+          } else if (lower.indexOf("expired") !== -1 || lower.indexOf("session") !== -1) {
+            showPanel("invalid");
+            showError("Your password reset link has expired. Please request a new one.");
+          } else {
+            showError(msg || "Could not update your password. Please try again.");
+          }
+          setBusy(updateForm, false);
+        }
+      });
+    }
+
+    // Determine initial state (never trust URL alone — require a verified PASSWORD_RECOVERY session).
+    const urlInfo = parseAuthParams();
+    if (urlInfo.error || urlInfo.errorCode) {
+      cleanUrl();
+      showPanel("invalid");
+      showError(
+        "This password reset link is invalid, expired, or has already been used. Please request a new one."
+      );
+      return;
+    }
+
+    const hasRecoveryHint =
+      Boolean(window.__passwordRecoveryActive) ||
+      urlInfo.type === "recovery" ||
+      urlInfo.hasAccessToken ||
+      urlInfo.hasCode;
+
+    if (!hasRecoveryHint) {
+      showPanel("request");
+      return;
+    }
+
+    let resolved = false;
+    let timeoutId = null;
+
+    function enterRecoveryForm() {
+      if (resolved) return;
+      resolved = true;
+      if (timeoutId) window.clearTimeout(timeoutId);
+      cleanUrl();
+      hideMessages();
+      showPanel("update");
+      const pwdInput = document.getElementById("newPassword");
+      if (pwdInput) pwdInput.focus();
+    }
+
+    function enterInvalidState() {
+      if (resolved) return;
+      resolved = true;
+      if (timeoutId) window.clearTimeout(timeoutId);
+      cleanUrl();
+      showPanel("invalid");
+      showError(
+        "This password reset link is invalid, expired, or has already been used. Please request a new one."
+      );
+    }
+
+    showPanel("verifying");
+
+    supabase.auth.onAuthStateChange(function (event, session) {
+      if (event === "PASSWORD_RECOVERY" && session && session.user) {
+        window.__passwordRecoveryActive = true;
+        window.setTimeout(enterRecoveryForm, 0);
+      }
+    });
+
+    supabase.auth
+      .getSession()
+      .then(function (res) {
+        const session = res && res.data && res.data.session;
+        if (window.__passwordRecoveryActive && session && session.user) {
+          enterRecoveryForm();
+        }
+      })
+      .catch(function () {
+        /* fallback timeout will handle invalid state */
+      });
+
+    timeoutId = window.setTimeout(function () {
+      if (!resolved) enterInvalidState();
+    }, 4000);
+  }
+
   /* ---------- Init ---------- */
   function init() {
     const yearEl = document.getElementById("year");
@@ -713,6 +1060,7 @@
 
     initAuthHeader();
     initAuthPage();
+    initResetPasswordPage();
   }
 
   if (document.readyState === "loading") {
