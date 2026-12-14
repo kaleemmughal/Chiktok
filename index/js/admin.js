@@ -2001,7 +2001,7 @@
       const imageUrl = String(item.image_url || "").trim();
       const priceText = escapeHTML(formatOrderMoney(item.price || 0));
 
-      const safeImageUrl = typeof safeUrl === "function" ? safeUrl(imageUrl) : imageUrl;
+      const safeImageUrl = safeUrl(imageUrl);
       const thumbHtml = safeImageUrl
         ? `<img class="menu-item-thumb" src="${escapeHTML(safeImageUrl)}" alt="${nameValue}" loading="lazy" onerror="this.style.display='none'" />`
         : `<div class="menu-item-thumb menu-item-thumb--placeholder" aria-hidden="true">🍲</div>`;
