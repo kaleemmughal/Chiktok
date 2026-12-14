@@ -152,7 +152,7 @@ function renderCategories() {
   categoryTabs.innerHTML = categories
     .map((cat) => {
       const isActive = cat.id === activeCategoryId;
-      return `<button class="cat-tab${isActive ? " active" : ""}" data-category-id="${cat.id ?? ""}" role="tab" aria-selected="${isActive}">${cat.name}</button>`;
+      return `<button class="cat-tab${isActive ? " active" : ""}" data-category-id="${cat.id == null ? "" : Number(cat.id)}" role="tab" aria-selected="${isActive}">${escapeHTML(cat.name)}</button>`;
     })
     .join("");
 }
@@ -182,12 +182,12 @@ function cardHTML(item) {
     ? '<button class="btn-add" disabled>Sold Out</button>'
     : qty > 0
     ? stepperHTML(item.id, qty)
-    : `<button class="btn-add" data-add="${item.id}">Add +</button>`;
+    : `<button class="btn-add" data-add="${Number(item.id)}">Add +</button>`;
 
   return `
-    <article class="card${available ? "" : " card--soldout"}" data-id="${item.id}">
+    <article class="card${available ? "" : " card--soldout"}" data-id="${Number(item.id)}">
       <div class="card-media">
-        <img src="${imgUrl(item.image_url)}" alt="${escapeHTML(item.name)}" loading="lazy"
+        <img src="${escapeHTML(safeUrl(imgUrl(item.image_url)))}" alt="${escapeHTML(item.name)}" loading="lazy"
              onerror="this.closest('.card-media').classList.add('no-img'); this.remove();" />
         <span class="card-badge">${category ? escapeHTML(category.name) : ""}</span>
       </div>
@@ -196,18 +196,19 @@ function cardHTML(item) {
         <p class="card-desc">${escapeHTML(item.description || "")}</p>
         <div class="card-foot">
           <span class="card-price">${formatPrice(price)}</span>
-          <div class="card-actions" data-card-actions="${item.id}">${actions}</div>
+          <div class="card-actions" data-card-actions="${Number(item.id)}">${actions}</div>
         </div>
       </div>
     </article>`;
 }
 
 function stepperHTML(id, qty) {
+  const safeId = Number(id);
   return `
     <div class="qty-stepper">
-      <button class="qty-btn" data-dec="${id}" aria-label="Decrease quantity">−</button>
-      <span class="qty-value">${qty}</span>
-      <button class="qty-btn" data-inc="${id}" aria-label="Increase quantity">+</button>
+      <button class="qty-btn" data-dec="${safeId}" aria-label="Decrease quantity">−</button>
+      <span class="qty-value">${Number(qty)}</span>
+      <button class="qty-btn" data-inc="${safeId}" aria-label="Increase quantity">+</button>
     </div>`;
 }
 
@@ -223,7 +224,7 @@ function refreshCardActions(id) {
   container.innerHTML =
     qty > 0
       ? stepperHTML(id, qty)
-      : `<button class="btn-add" data-add="${id}">Add +</button>`;
+      : `<button class="btn-add" data-add="${Number(id)}">Add +</button>`;
 }
 
 /* ---------- Menu events ---------- */
@@ -284,7 +285,7 @@ function bindDrawerEvents() {
     // reset all visible cards back to "Add" buttons
     document.querySelectorAll("[data-card-actions]").forEach((el) => {
       const id = el.getAttribute("data-card-actions");
-      el.innerHTML = `<button class="btn-add" data-add="${id}">Add +</button>`;
+      el.innerHTML = `<button class="btn-add" data-add="${Number(id)}">Add +</button>`;
     });
   });
 
@@ -379,8 +380,8 @@ function renderCartDrawer() {
   listEl.innerHTML = lines
     .map(
       (l) => `
-      <li class="cart-item${l.available ? "" : " cart-item--unavailable"}" data-id="${l.id}">
-        <img src="${imgUrl(l.image_url, 120)}" alt="${escapeHTML(l.name)}" onerror="this.remove();" />
+      <li class="cart-item${l.available ? "" : " cart-item--unavailable"}" data-id="${Number(l.id)}">
+        <img src="${escapeHTML(safeUrl(imgUrl(l.image_url, 120)))}" alt="${escapeHTML(l.name)}" onerror="this.remove();" />
         <div class="cart-item-info">
           <h4>${escapeHTML(l.name)}</h4>
           <span class="cart-item-price">${formatPrice(l.price)} each</span>
@@ -394,11 +395,11 @@ function renderCartDrawer() {
           ${
             l.available
               ? `<div class="qty-stepper qty-stepper--sm">
-                  <button class="qty-btn" data-dec="${l.id}" aria-label="Decrease quantity">−</button>
-                  <span class="qty-value">${l.quantity}</span>
-                  <button class="qty-btn" data-inc="${l.id}" aria-label="Increase quantity">+</button>
+                  <button class="qty-btn" data-dec="${Number(l.id)}" aria-label="Decrease quantity">−</button>
+                  <span class="qty-value">${Number(l.quantity)}</span>
+                  <button class="qty-btn" data-inc="${Number(l.id)}" aria-label="Increase quantity">+</button>
                 </div>`
-              : `<button class="summary-remove-btn" type="button" data-remove="${l.id}">Remove</button>`
+              : `<button class="summary-remove-btn" type="button" data-remove="${Number(l.id)}">Remove</button>`
           }
           <span class="cart-line-total">${formatPrice(l.lineTotal)}</span>
         </div>

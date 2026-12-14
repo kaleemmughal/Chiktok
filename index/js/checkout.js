@@ -498,11 +498,11 @@ function renderSummary() {
       (l) => `
       <li class="summary-item${l.available ? "" : " summary-item--unavailable"}">
         <div class="summary-item-main">
-          <span class="name">${escapeHTML(l.name)} <span class="qty">× ${l.quantity}</span></span>
+          <span class="name">${escapeHTML(l.name)} <span class="qty">× ${Number(l.quantity)}</span></span>
           ${
             l.available
               ? ""
-              : `<div class="summary-item-unavailable">Not available at ${escapeHTML(branchName)} <button type="button" class="summary-remove-btn" data-remove-item="${l.id}">Remove</button></div>`
+              : `<div class="summary-item-unavailable">Not available at ${escapeHTML(branchName)} <button type="button" class="summary-remove-btn" data-remove-item="${Number(l.id)}">Remove</button></div>`
           }
         </div>
         <span class="total">${formatPrice(l.lineTotal)}</span>
@@ -1199,6 +1199,11 @@ async function placeOrder() {
   ) {
     return;
   }
+  const turnstileToken = window.turnstile?.getResponse();
+  if (!turnstileToken) {
+    showFormError("Please complete the security check and try again.");
+    return;
+  }
   isSubmitting = true;
 
   const btn = document.getElementById("placeOrder");
@@ -1241,6 +1246,7 @@ async function placeOrder() {
         : "",
     notes: document.getElementById("notes").value.trim(),
     branch_id: activeBranch ? activeBranch.id : undefined,
+    turnstile_token: turnstileToken,
     // Cart contains ids + quantities only; the server re-prices everything.
     items: lines.map((l) => ({ id: Number(l.id), qty: Number(l.quantity) })),
     ...(orderType === "delivery" && deliveryPin
@@ -1371,6 +1377,7 @@ async function placeOrder() {
   } finally {
     if (!redirecting) {
       isSubmitting = false;
+      window.turnstile?.reset();
       btn.removeAttribute("aria-busy");
       btn.innerHTML = originalLabel;
       const totalSpan = document.getElementById("placeOrderTotal");

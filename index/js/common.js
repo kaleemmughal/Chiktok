@@ -139,12 +139,13 @@ function applyRestaurantBranding() {
     }
   }
 
-  if (CONFIG.logoUrl) {
+  const safeLogoUrl = safeUrl(CONFIG.logoUrl);
+  if (safeLogoUrl) {
     document.querySelectorAll('link[rel="icon"]').forEach((link) => {
-      link.setAttribute("href", CONFIG.logoUrl);
+      link.setAttribute("href", safeLogoUrl);
     });
     document.querySelectorAll("[data-brand-logo]").forEach((img) => {
-      img.setAttribute("src", CONFIG.logoUrl);
+      img.setAttribute("src", safeLogoUrl);
       img.setAttribute("alt", `${CONFIG.restaurantName} logo`);
     });
   }
@@ -186,7 +187,8 @@ function applyRestaurantBranding() {
     if (hero.subtitle) el.textContent = hero.subtitle;
   });
   document.querySelectorAll("[data-hero-image]").forEach((img) => {
-    if (hero.imageUrl) img.setAttribute("src", hero.imageUrl);
+    const safeHeroUrl = safeUrl(hero.imageUrl);
+    if (safeHeroUrl) img.setAttribute("src", safeHeroUrl);
     if (hero.imageAlt) img.setAttribute("alt", hero.imageAlt);
   });
   document.querySelectorAll("[data-stat-prep]").forEach((el) => {
@@ -220,10 +222,11 @@ function applyRestaurantBranding() {
       tiktok: "TikTok",
     };
     const links = Object.entries(CONFIG.social || {})
-      .filter(([, url]) => typeof url === "string" && url.trim() !== "")
+      .map(([key, url]) => [key, typeof url === "string" ? safeUrl(url) : ""])
+      .filter(([, url]) => url !== "")
       .map(
         ([key, url]) =>
-          `<a href="${escapeHTML(url.trim())}" target="_blank" rel="noopener noreferrer">${escapeHTML(
+          `<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(
             labels[key] || key
           )}</a>`
       );
@@ -515,6 +518,26 @@ function escapeHTML(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function safeUrl(url) {
+  const raw = String(url ?? "").trim();
+  if (!raw) return "";
+  try {
+    const base = typeof window !== "undefined" ? window.location.origin : "https://localhost";
+    const parsed = new URL(raw, base);
+    if (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "mailto:" ||
+      parsed.protocol === "tel:"
+    ) {
+      return raw;
+    }
+  } catch (e) {
+    return "";
+  }
+  return "";
 }
 
 function imgUrl(url, w = 640) {

@@ -179,6 +179,149 @@ export async function onRequestPost(context) {
     userId = user.id;
   }
 
+  // 3c. Verify Turnstile & enforce phone / IP rate limits
+  if (!env.TURNSTILE_SECRET_KEY) {
+    console.error("TURNSTILE_SECRET_KEY is not configured.");
+    return Response.json({ error: "Store is not configured correctly." }, { status: 500 });
+  }
+
+  const token = typeof body.turnstile_token === "string" ? body.turnstile_token : "";
+  if (!token || token.length > 2048) {
+    return Response.json(
+      { error: "Please complete the security check.", code: "captcha_failed" },
+      { status: 400 }
+    );
+  }
+
+  const connectingIp = request.headers.get("CF-Connecting-IP");
+  const turnstileForm = new URLSearchParams({
+    secret: env.TURNSTILE_SECRET_KEY,
+    response: token
+  });
+  if (connectingIp) {
+    turnstileForm.set("remoteip", connectingIp);
+  }
+
+  let turnstileData;
+  try {
+    const turnstileRes = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: turnstileForm.toString(),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!turnstileRes.ok) {
+      console.error("Turnstile siteverify returned HTTP", turnstileRes.status);
+      return Response.json(
+        { error: "Security check is unavailable. Please try again.", code: "captcha_unavailable" },
+        { status: 503 }
+      );
+    }
+    turnstileData = await turnstileRes.json();
+  } catch (err) {
+    console.error("Turnstile siteverify failed:", err?.message || err);
+    return Response.json(
+      { error: "Security check is unavailable. Please try again.", code: "captcha_unavailable" },
+      { status: 503 }
+    );
+  }
+
+  if (turnstileData?.success !== true) {
+    return Response.json(
+      { error: "Security check failed. Please try again.", code: "captcha_failed" },
+      { status: 400 }
+    );
+  }
+
+  const rateLimitHeaders = {
+    apikey: env.SUPABASE_SECRET_KEY,
+    Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+  };
+  const tenMinAgoIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  const last10 = rawPhone.replace(/\D/g, "").slice(-10);
+  const variants = [`0${last10}`, `0${last10.slice(0, 3)}-${last10.slice(3)}`, `+92${last10}`];
+  let phoneRows;
+  try {
+    const phoneLimitRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/orders?phone=in.(${variants.map(encodeURIComponent).join(",")})&created_at=gte.${encodeURIComponent(tenMinAgoIso)}&select=id&limit=3`,
+      { headers: rateLimitHeaders }
+    );
+    if (!phoneLimitRes.ok) {
+      const errText = await phoneLimitRes.text();
+      console.error("Phone rate limit query failed:", errText);
+      return Response.json(
+        { error: "Could not verify order limits. Please try again." },
+        { status: 500 }
+      );
+    }
+    phoneRows = await phoneLimitRes.json();
+  } catch (err) {
+    console.error("Phone rate limit query error:", err?.message || err);
+    return Response.json(
+      { error: "Could not verify order limits. Please try again." },
+      { status: 500 }
+    );
+  }
+
+  if (phoneRows.length >= 3) {
+    return Response.json(
+      {
+        error: "Too many recent orders for this phone number. Please wait 10 minutes or call the restaurant.",
+        code: "rate_limited"
+      },
+      { status: 429, headers: { "Retry-After": "600" } }
+    );
+  }
+
+  let ipHash = null;
+  if (connectingIp && env.IP_HASH_SALT) {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`${connectingIp}|${env.IP_HASH_SALT}`)
+    );
+    ipHash = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  } else if (!env.IP_HASH_SALT) {
+    console.warn("IP_HASH_SALT is not configured; skipping IP rate limit.");
+  }
+
+  if (ipHash) {
+    let ipRows;
+    try {
+      const ipLimitRes = await fetch(
+        `${env.SUPABASE_URL}/rest/v1/orders?ip_hash=eq.${ipHash}&created_at=gte.${encodeURIComponent(tenMinAgoIso)}&select=id&limit=10`,
+        { headers: rateLimitHeaders }
+      );
+      if (!ipLimitRes.ok) {
+        const errText = await ipLimitRes.text();
+        console.error("IP rate limit query failed:", errText);
+        return Response.json(
+          { error: "Could not verify order limits. Please try again." },
+          { status: 500 }
+        );
+      }
+      ipRows = await ipLimitRes.json();
+    } catch (err) {
+      console.error("IP rate limit query error:", err?.message || err);
+      return Response.json(
+        { error: "Could not verify order limits. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    if (ipRows.length >= 10) {
+      return Response.json(
+        {
+          error: "Too many orders from your network. Please wait 10 minutes or call the restaurant.",
+          code: "rate_limited"
+        },
+        { status: 429, headers: { "Retry-After": "600" } }
+      );
+    }
+  }
+
   // 4. Fetch store settings (accepting_orders, branch_mode, default_branch_id, promo_enabled)
   const settingsRes = await fetch(
     `${env.SUPABASE_URL}/rest/v1/settings?key=in.(accepting_orders,branch_mode,default_branch_id,promo_enabled)&select=key,value`,
@@ -536,7 +679,8 @@ export async function onRequestPost(context) {
       discount,
       promo_code: appliedPromo,
       total,
-      status: "received"
+      status: "received",
+      ip_hash: ipHash ?? null
     })
   });
 

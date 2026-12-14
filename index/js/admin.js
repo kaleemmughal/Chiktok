@@ -2001,8 +2001,9 @@
       const imageUrl = String(item.image_url || "").trim();
       const priceText = escapeHTML(formatOrderMoney(item.price || 0));
 
-      const thumbHtml = imageUrl
-        ? `<img class="menu-item-thumb" src="${escapeHTML(imageUrl)}" alt="${nameValue}" loading="lazy" onerror="this.style.display='none'" />`
+      const safeImageUrl = typeof safeUrl === "function" ? safeUrl(imageUrl) : imageUrl;
+      const thumbHtml = safeImageUrl
+        ? `<img class="menu-item-thumb" src="${escapeHTML(safeImageUrl)}" alt="${nameValue}" loading="lazy" onerror="this.style.display='none'" />`
         : `<div class="menu-item-thumb menu-item-thumb--placeholder" aria-hidden="true">🍲</div>`;
 
       card.innerHTML = `
