@@ -618,9 +618,10 @@ export async function onRequestPost(context) {
       );
     }
 
-    if (!promoResult.valid) {
+    if (promoResult.valid !== true) {
+      console.log("Promo rejected:", promoResult.reason);
       return Response.json(
-        { error: promoResult.reason || "Invalid promo code.", code: "promo_invalid" },
+        { error: "Invalid or expired promo code.", code: "promo_invalid" },
         { status: 400 }
       );
     }

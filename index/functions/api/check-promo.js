@@ -67,6 +67,87 @@ export async function onRequestPost(context) {
     return Response.json({ error: "Promo codes are not available." }, { status: 400 });
   }
 
+  // 3b. Per-IP rate limit (10 hits / 60s)
+  const connectingIp = request.headers.get("CF-Connecting-IP");
+  if (!connectingIp || !env.IP_HASH_SALT) {
+    console.warn("CF-Connecting-IP or IP_HASH_SALT missing; skipping promo rate limit.");
+  } else {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`${connectingIp}|${env.IP_HASH_SALT}`)
+    );
+    const ipHash = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    let rlRes;
+    try {
+      rlRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/rate_limit_hit`, {
+        method: "POST",
+        headers: {
+          apikey: env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          p_route: "check-promo",
+          p_ip_hash: ipHash,
+          p_limit: 10,
+          p_window_seconds: 60
+        })
+      });
+    } catch (err) {
+      console.error("rate_limit_hit RPC failed:", err?.message || err);
+      return Response.json(
+        { error: "Could not check the promo code right now." },
+        { status: 503 }
+      );
+    }
+
+    if (!rlRes.ok) {
+      console.error(
+        "rate_limit_hit RPC error:",
+        rlRes.status,
+        await rlRes.text().catch(() => "")
+      );
+      return Response.json(
+        { error: "Could not check the promo code right now." },
+        { status: 503 }
+      );
+    }
+
+    let allowed;
+    try {
+      allowed = await rlRes.json();
+    } catch (err) {
+      console.error("rate_limit_hit RPC invalid JSON:", err?.message || err);
+      return Response.json(
+        { error: "Could not check the promo code right now." },
+        { status: 503 }
+      );
+    }
+
+    if (allowed === false) {
+      return Response.json(
+        {
+          error: "Too many promo attempts. Please wait a minute and try again.",
+          code: "rate_limited"
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": "60" }
+        }
+      );
+    }
+    if (allowed !== true) {
+      console.error("rate_limit_hit RPC returned unexpected payload:", allowed);
+      return Response.json(
+        { error: "Could not check the promo code right now." },
+        { status: 503 }
+      );
+    }
+  }
+
   // 4. Resolve branch exactly like create-order.js (no fallback to branch 1)
   const mode = settingsMap.branch_mode === "multi" ? "multi" : "single";
   const branchId =
@@ -119,9 +200,10 @@ export async function onRequestPost(context) {
     return Response.json({ error: "Could not check the promo code right now." }, { status: 500 });
   }
 
-  if (!result.valid) {
+  if (result.valid !== true) {
+    console.log("Promo rejected:", result.reason);
     return Response.json(
-      { error: result.reason || "Invalid promo code.", code: "promo_invalid" },
+      { error: "Invalid or expired promo code.", code: "promo_invalid" },
       { status: 400 }
     );
   }
