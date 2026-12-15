@@ -27,6 +27,27 @@ let mapResizeBound = false;
 let appliedPromo = null; // { code, discount }
 let promoCheckSeq = 0;
 let promoRevalidateTimer = null;
+let turnstileWidgetId = null;
+
+function renderTurnstileWidget() {
+  if (turnstileWidgetId !== null) return;
+  const container = document.querySelector(".cf-turnstile");
+  const sitekey = CONFIG.turnstileSiteKey;
+  if (
+    !container ||
+    !sitekey ||
+    !window.turnstile ||
+    typeof window.turnstile.render !== "function"
+  ) {
+    return;
+  }
+  turnstileWidgetId = window.turnstile.render(container, {
+    sitekey,
+    theme: "auto",
+  });
+}
+
+window.onTurnstileLoad = renderTurnstileWidget;
 
 const form = document.getElementById("checkoutForm");
 
@@ -88,6 +109,7 @@ async function init() {
     bindSummaryEvents();
     bindForm();
     initDeliveryMap();
+    renderTurnstileWidget();
     prefillFromProfile();
   } catch (err) {
     console.error(err);

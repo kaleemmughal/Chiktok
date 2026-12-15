@@ -1,16 +1,14 @@
 /* ============================================================
    Dera Karahi — Admin authentication & dashboard logic
    File: js/admin.js
-   Supabase Project Id: gwvzjazdwrkuzuijjzrb
-   Publishable Key: sb_publishable_2CggYIxbMk87FfYKc2Xt5A_RdNTGjjZ
    ============================================================ */
 
 (function () {
   "use strict";
 
-  const SUPABASE_PROJECT_ID = "gwvzjazdwrkuzuijjzrb";
-  const SUPABASE_URL = "https://gwvzjazdwrkuzuijjzrb.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_2CggYIxbMk87FfYKc2Xt5A_RdNTGjjZ";
+  const cfg = window.RESTAURANT_CONFIG || {};
+  const SUPABASE_URL = cfg.supabaseUrl || "";
+  const SUPABASE_KEY = cfg.supabaseKey || "";
 
   // Provide dual ID access for input elements and buttons (e.g. login-email vs email)
   const aliases = {

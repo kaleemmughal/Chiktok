@@ -88,6 +88,7 @@ const RESTAURANT_CONFIG = {
   // Backend (Supabase)
   supabaseUrl: "https://gwvzjazdwrkuzuijjzrb.supabase.co",
   supabaseKey: "sb_publishable_2CggYIxbMk87FfYKc2Xt5A_RdNTGjjZ",
+  turnstileSiteKey: "0x4AAAAAAGuwMT9-YNJ3txhG",
 };
 
 if (typeof window !== "undefined") {

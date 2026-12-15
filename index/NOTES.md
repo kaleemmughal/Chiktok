@@ -20,5 +20,7 @@
 
 TURNSTILE_SECRET_KEY and IP_HASH_SALT are set in Cloudflare and the site was redeployed.
 
+Replace the "Cloudflare WAF rule" line with: "/api/check-promo is limited to 10 requests per minute per IP using rate_limit_hit() in Supabase, and promo errors use one generic message." Promo guessing through checkout is already limited by Turnstile plus the phone and IP limits.
+
 
 
