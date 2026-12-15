@@ -188,8 +188,15 @@ function applyRestaurantBranding() {
   });
   document.querySelectorAll("[data-hero-image]").forEach((img) => {
     const safeHeroUrl = safeUrl(hero.imageUrl);
-    if (safeHeroUrl) img.setAttribute("src", safeHeroUrl);
-    if (hero.imageAlt) img.setAttribute("alt", hero.imageAlt);
+    if (safeHeroUrl) {
+      img.setAttribute("src", safeHeroUrl);
+      if (hero.imageAlt) img.setAttribute("alt", hero.imageAlt);
+    } else {
+      if (img.parentElement && img.parentElement.classList.contains("hero-media")) {
+        img.parentElement.classList.add("no-img");
+      }
+      img.hidden = true;
+    }
   });
   document.querySelectorAll("[data-stat-prep]").forEach((el) => {
     el.textContent = CONFIG.prepTime;

@@ -279,6 +279,7 @@ input, textarea { font-family: inherit; }
   border: 6px solid rgba(255,255,255,0.18);
 }
 .hero-media.no-img { display: none; }
+.hero-inner:has(.hero-media.no-img) { grid-template-columns: 1fr; }
 
 /* ---------- Menu section ---------- */
 .menu-section { padding: 56px 0 80px; }
