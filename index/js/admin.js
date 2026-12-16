@@ -138,6 +138,10 @@
     // ---------- Web Audio API Synthesized Bells (No External MP3) ----------
     let audioCtx = null;
     let isAudioUnlocked = false;
+    let hasStartedTakingOrders = false;
+    let waitingAlarmIntervalId = null;
+    let wakeLockSentinel = null;
+    const originalDocumentTitle = document.title;
 
     function getAudioContext() {
       if (!audioCtx) {
@@ -810,6 +814,8 @@
         ordersCountEl.textContent = filteredOrders.length + " " + qualifier + noun;
       }
 
+      syncWaitingOrdersAlarm();
+
       if (filteredOrders.length === 0) {
         let message = "No orders yet.";
         if (orders.length > 0 && currentOrderFilter === "active") {
@@ -900,16 +906,122 @@
       return Number(row.branch_id) === Number(effectiveSelected);
     }
 
+    function getWaitingOrdersCount() {
+      return orders.filter(function (order) {
+        return order && order.status === "received" && matchesSelectedBranch(order);
+      }).length;
+    }
+
+    function updateWaitingOrdersBanner(waitingCount) {
+      const ordersCard = ordersContainer ? ordersContainer.closest(".admin-orders-card") : null;
+      if (!ordersCard) return;
+
+      let banner = document.getElementById("waiting-orders-banner");
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "waiting-orders-banner";
+        banner.className = "promo-admin-warning";
+        banner.setAttribute("role", "status");
+        banner.setAttribute("aria-live", "polite");
+        const filtersEl = document.getElementById("order-filters");
+        if (filtersEl && filtersEl.parentNode === ordersCard) {
+          ordersCard.insertBefore(banner, filtersEl);
+        } else {
+          ordersCard.insertBefore(banner, ordersContainer);
+        }
+      }
+
+      if (waitingCount > 0) {
+        const noun = waitingCount === 1 ? "order" : "orders";
+        banner.textContent = waitingCount + " new " + noun + " waiting";
+        banner.hidden = false;
+      } else {
+        banner.textContent = "";
+        banner.hidden = true;
+      }
+    }
+
+    function syncWaitingOrdersAlarm() {
+      const waitingCount = getWaitingOrdersCount();
+
+      document.title =
+        waitingCount > 0
+          ? "(" + waitingCount + ") New orders - " + originalDocumentTitle
+          : originalDocumentTitle;
+
+      updateWaitingOrdersBanner(waitingCount);
+
+      if (waitingCount > 0 && hasStartedTakingOrders) {
+        if (waitingAlarmIntervalId === null) {
+          waitingAlarmIntervalId = window.setInterval(function () {
+            if (!hasStartedTakingOrders || getWaitingOrdersCount() === 0) {
+              if (waitingAlarmIntervalId !== null) {
+                window.clearInterval(waitingAlarmIntervalId);
+                waitingAlarmIntervalId = null;
+              }
+              return;
+            }
+            playOrderBell();
+          }, 20000);
+        }
+      } else if (waitingAlarmIntervalId !== null) {
+        window.clearInterval(waitingAlarmIntervalId);
+        waitingAlarmIntervalId = null;
+      }
+    }
+
+    async function requestScreenWakeLock() {
+      if (
+        !("wakeLock" in navigator) ||
+        !navigator.wakeLock ||
+        typeof navigator.wakeLock.request !== "function"
+      ) {
+        return;
+      }
+      if (wakeLockSentinel && !wakeLockSentinel.released) return;
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+        if (wakeLockSentinel && typeof wakeLockSentinel.addEventListener === "function") {
+          wakeLockSentinel.addEventListener("release", function () {
+            wakeLockSentinel = null;
+          });
+        }
+      } catch (err) {
+        // Ignore silently if unsupported or denied
+      }
+    }
+
+    async function releaseScreenWakeLock() {
+      if (!wakeLockSentinel) return;
+      try {
+        await wakeLockSentinel.release();
+      } catch (err) {
+        // Ignore silently
+      } finally {
+        wakeLockSentinel = null;
+      }
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && hasStartedTakingOrders) {
+        requestScreenWakeLock();
+      }
+    });
+
     // Handles Realtime INSERT event on schema: 'public', table: 'orders'
     async function handleRealtimeInsert(payload) {
       if (!payload || !payload.new || !payload.new.id) return;
       if (!matchesSelectedBranch(payload.new)) return;
       const orderId = payload.new.id;
 
+      playOrderBell();
+
       // Fetch the complete order with retries if items are missing
       const completeOrder = await fetchCompleteOrderWithRetries(orderId);
       if (!completeOrder) {
         console.warn("Could not retrieve complete order for id:", orderId);
+        await loadAdminOrders(true);
+        syncWaitingOrdersAlarm();
         return;
       }
 
@@ -934,9 +1046,10 @@
         renderOrders();
       }
 
-      // Highlight the new card and play the 2-tone kitchen bell
+      syncWaitingOrdersAlarm();
+
+      // Highlight the new card
       highlightOrderCard(completeOrder.id);
-      playOrderBell();
     }
 
     // Handles Realtime UPDATE event on schema: 'public', table: 'orders'
@@ -970,6 +1083,7 @@
 
       // Update the existing order card and move it into the correct Active or Completed tab
       renderOrders();
+      syncWaitingOrdersAlarm();
       // Crucial: Do NOT play the new-order chime for updates
     }
 
@@ -1115,8 +1229,11 @@
     // "Start Taking Orders (Enable Sound)" button interaction
     if (startOrdersBtn) {
       startOrdersBtn.addEventListener("click", function () {
+        hasStartedTakingOrders = true;
         unlockAudioContext();
         playConfirmationChime();
+        requestScreenWakeLock();
+        syncWaitingOrdersAlarm();
         startOrdersBtn.classList.add("is-active");
         startOrdersBtn.setAttribute("data-sound-enabled", "true");
         startOrdersBtn.innerHTML = "🔔 Taking Orders (Sound Active)";
@@ -1275,6 +1392,9 @@
       isOrdersLoading = false;
       orders = [];
       ordersHaveLoaded = false;
+      hasStartedTakingOrders = false;
+      releaseScreenWakeLock();
+      syncWaitingOrdersAlarm();
       currentUserRole = null;
       assignedBranchId = null;
       adminBranches = [];
