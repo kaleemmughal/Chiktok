@@ -933,7 +933,8 @@
 
       if (waitingCount > 0) {
         const noun = waitingCount === 1 ? "order" : "orders";
-        banner.textContent = waitingCount + " new " + noun + " waiting";
+        const suffix = hasStartedTakingOrders ? "" : " (sound is off)";
+        banner.textContent = waitingCount + " new " + noun + " waiting" + suffix;
         banner.hidden = false;
       } else {
         banner.textContent = "";
@@ -1014,7 +1015,9 @@
       if (!matchesSelectedBranch(payload.new)) return;
       const orderId = payload.new.id;
 
-      playOrderBell();
+      if (hasStartedTakingOrders) {
+        playOrderBell();
+      }
 
       // Fetch the complete order with retries if items are missing
       const completeOrder = await fetchCompleteOrderWithRetries(orderId);
@@ -1226,17 +1229,40 @@
       });
     }
 
-    // "Start Taking Orders (Enable Sound)" button interaction
+    function setSoundAlertsButtonState(enabled) {
+      if (!startOrdersBtn) return;
+      startOrdersBtn.classList.toggle("is-active", enabled);
+      startOrdersBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
+      if (enabled) {
+        startOrdersBtn.setAttribute("data-sound-enabled", "true");
+        startOrdersBtn.textContent = "🔔 Sound Alerts On";
+      } else {
+        startOrdersBtn.removeAttribute("data-sound-enabled");
+        startOrdersBtn.textContent = "🔕 Enable Sound Alerts";
+      }
+    }
+
+    // Sound alerts toggle button interaction
     if (startOrdersBtn) {
       startOrdersBtn.addEventListener("click", function () {
-        hasStartedTakingOrders = true;
-        unlockAudioContext();
-        playConfirmationChime();
-        requestScreenWakeLock();
+        if (!hasStartedTakingOrders) {
+          hasStartedTakingOrders = true;
+          unlockAudioContext();
+          playConfirmationChime();
+          requestScreenWakeLock();
+          syncWaitingOrdersAlarm();
+          setSoundAlertsButtonState(true);
+          return;
+        }
+
+        if (!window.confirm("Turn off sound alerts? You will not hear new orders.")) {
+          return;
+        }
+
+        hasStartedTakingOrders = false;
+        releaseScreenWakeLock();
         syncWaitingOrdersAlarm();
-        startOrdersBtn.classList.add("is-active");
-        startOrdersBtn.setAttribute("data-sound-enabled", "true");
-        startOrdersBtn.innerHTML = "🔔 Taking Orders (Sound Active)";
+        setSoundAlertsButtonState(false);
       });
     }
 
@@ -1395,6 +1421,7 @@
       hasStartedTakingOrders = false;
       releaseScreenWakeLock();
       syncWaitingOrdersAlarm();
+      setSoundAlertsButtonState(false);
       currentUserRole = null;
       assignedBranchId = null;
       adminBranches = [];
