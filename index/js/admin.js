@@ -269,6 +269,16 @@
     let lastHighlightedOrderId = null;
     let realtimeChannel = null;
 
+    const ORDERS_POLL_INTERVAL_MS = 45000;
+    const REALTIME_GRACE_MS = 10000;
+    let ordersPollIntervalId = null;
+    let isOrdersPollInFlight = false;
+    let isRealtimeSubscribed = false;
+    let isRealtimeTimedOut = false;
+    let realtimeGraceTimerId = null;
+    let lastPollFailed = false;
+    let isConnectionLost = false;
+
     // ---------- Role & Branch state ----------
     let currentUserRole = null;
     let assignedBranchId = null;
@@ -942,14 +952,141 @@
       }
     }
 
-    function syncWaitingOrdersAlarm() {
-      const waitingCount = getWaitingOrdersCount();
-
-      document.title =
+    function updateDocumentTitle(waitingCount) {
+      const baseTitle =
         waitingCount > 0
           ? "(" + waitingCount + ") New orders - " + originalDocumentTitle
           : originalDocumentTitle;
+      document.title = isConnectionLost ? "⚠ Offline - " + baseTitle : baseTitle;
+    }
 
+    function updateConnectionLostBanner() {
+      const ordersCard = ordersContainer ? ordersContainer.closest(".admin-orders-card") : null;
+      if (!ordersCard) return;
+
+      let banner = document.getElementById("connection-lost-banner");
+      if (!banner) {
+        if (!isConnectionLost) return;
+        banner = document.createElement("div");
+        banner.id = "connection-lost-banner";
+        banner.className = "connection-lost-banner";
+        banner.setAttribute("role", "alert");
+        banner.setAttribute("aria-live", "assertive");
+        banner.textContent = "Connection lost. New orders may not appear. Retrying...";
+
+        const waitingBanner = document.getElementById("waiting-orders-banner");
+        const filtersEl = document.getElementById("order-filters");
+        if (waitingBanner && waitingBanner.parentNode === ordersCard) {
+          ordersCard.insertBefore(banner, waitingBanner);
+        } else if (filtersEl && filtersEl.parentNode === ordersCard) {
+          ordersCard.insertBefore(banner, filtersEl);
+        } else {
+          ordersCard.insertBefore(banner, ordersContainer);
+        }
+      }
+
+      banner.hidden = !isConnectionLost;
+    }
+
+    function clearRealtimeGraceTimer() {
+      if (realtimeGraceTimerId !== null) {
+        window.clearTimeout(realtimeGraceTimerId);
+        realtimeGraceTimerId = null;
+      }
+    }
+
+    function startRealtimeGraceTimer() {
+      if (realtimeGraceTimerId !== null) return;
+      realtimeGraceTimerId = window.setTimeout(function () {
+        realtimeGraceTimerId = null;
+        if (!verifiedAdminUserId || isRealtimeSubscribed) return;
+        isRealtimeTimedOut = true;
+        updateConnectionState();
+      }, REALTIME_GRACE_MS);
+    }
+
+    function updateConnectionState(options) {
+      const reloadOnRecover = !options || options.reloadOnRecover !== false;
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      const nextLost =
+        Boolean(verifiedAdminUserId) && (isRealtimeTimedOut || lastPollFailed || isOffline);
+      const wasLost = isConnectionLost;
+      isConnectionLost = nextLost;
+
+      updateConnectionLostBanner();
+      updateDocumentTitle(getWaitingOrdersCount());
+
+      if (wasLost && !nextLost && reloadOnRecover && verifiedAdminUserId) {
+        pollAdminOrders();
+      }
+    }
+
+    function resetConnectionState() {
+      clearRealtimeGraceTimer();
+      isRealtimeSubscribed = false;
+      isRealtimeTimedOut = false;
+      lastPollFailed = false;
+      isConnectionLost = false;
+      updateConnectionLostBanner();
+      updateDocumentTitle(getWaitingOrdersCount());
+    }
+
+    async function pollAdminOrders() {
+      if (!verifiedAdminUserId) return;
+      if (isOrdersPollInFlight || isOrdersLoading) return;
+
+      isOrdersPollInFlight = true;
+      try {
+        const previousOrderIds = new Set(
+          orders.map(function (order) {
+            return String(order && order.id);
+          })
+        );
+
+        const succeeded = await loadAdminOrders(true, { quiet: true });
+        if (!verifiedAdminUserId) return;
+
+        if (succeeded) {
+          syncWaitingOrdersAlarm();
+
+          if (hasStartedTakingOrders) {
+            const hasNewReceivedOrder = orders.some(function (order) {
+              return (
+                order &&
+                order.status === "received" &&
+                matchesSelectedBranch(order) &&
+                !previousOrderIds.has(String(order.id))
+              );
+            });
+            if (hasNewReceivedOrder) {
+              playOrderBell();
+            }
+          }
+        }
+      } finally {
+        isOrdersPollInFlight = false;
+      }
+    }
+
+    function startOrdersPolling() {
+      if (ordersPollIntervalId !== null) return;
+      ordersPollIntervalId = window.setInterval(function () {
+        pollAdminOrders();
+      }, ORDERS_POLL_INTERVAL_MS);
+    }
+
+    function stopOrdersPolling() {
+      if (ordersPollIntervalId !== null) {
+        window.clearInterval(ordersPollIntervalId);
+        ordersPollIntervalId = null;
+      }
+      isOrdersPollInFlight = false;
+    }
+
+    function syncWaitingOrdersAlarm() {
+      const waitingCount = getWaitingOrdersCount();
+
+      updateDocumentTitle(waitingCount);
       updateWaitingOrdersBanner(waitingCount);
 
       if (waitingCount > 0 && hasStartedTakingOrders) {
@@ -1004,9 +1141,25 @@
     }
 
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible" && hasStartedTakingOrders) {
-        requestScreenWakeLock();
+      if (document.visibilityState === "visible") {
+        if (hasStartedTakingOrders) {
+          requestScreenWakeLock();
+        }
+        if (verifiedAdminUserId) {
+          pollAdminOrders();
+        }
       }
+    });
+
+    window.addEventListener("online", function () {
+      if (!verifiedAdminUserId) return;
+      updateConnectionState({ reloadOnRecover: false });
+      pollAdminOrders();
+    });
+
+    window.addEventListener("offline", function () {
+      if (!verifiedAdminUserId) return;
+      updateConnectionState({ reloadOnRecover: false });
     });
 
     // Handles Realtime INSERT event on schema: 'public', table: 'orders'
@@ -1094,6 +1247,10 @@
     function subscribeToLiveOrders() {
       if (realtimeChannel) return;
 
+      isRealtimeSubscribed = false;
+      isRealtimeTimedOut = false;
+      startRealtimeGraceTimer();
+
       const supabaseClient = getSupabaseClient();
       if (!supabaseClient || typeof supabaseClient.channel !== "function") {
         console.warn("Supabase Realtime is not available.");
@@ -1120,16 +1277,29 @@
         )
         .subscribe(function (status, err) {
           if (status === "SUBSCRIBED") {
+            isRealtimeSubscribed = true;
+            isRealtimeTimedOut = false;
+            clearRealtimeGraceTimer();
             updateLiveIndicator("live");
-          } else if (status === "CLOSED" || status === "CHANNEL_ERROR") {
-            updateLiveIndicator("offline");
-            if (err) console.error("Realtime subscription error:", err);
+            updateConnectionState();
+          } else {
+            isRealtimeSubscribed = false;
+            if (status === "CLOSED" || status === "CHANNEL_ERROR") {
+              updateLiveIndicator("offline");
+              if (err) console.error("Realtime subscription error:", err);
+            } else {
+              updateLiveIndicator("connecting");
+            }
+            startRealtimeGraceTimer();
           }
         });
     }
 
     // Cleanly unsubscribes from the Realtime channel on logout or session reset
     function unsubscribeFromLiveOrders() {
+      clearRealtimeGraceTimer();
+      isRealtimeSubscribed = false;
+      isRealtimeTimedOut = false;
       if (realtimeChannel) {
         try {
           const supabaseClient = getSupabaseClient();
@@ -1146,22 +1316,25 @@
       updateLiveIndicator("offline");
     }
 
-    async function loadAdminOrders(force) {
+    async function loadAdminOrders(force, options) {
+      const quiet = Boolean(options && options.quiet);
       const supabase = getSupabaseClient();
-      if (!ordersContainer || !supabase) return;
-      if (isOrdersLoading) return;
-      if (ordersHaveLoaded && !force) return;
+      if (!ordersContainer || !supabase) return false;
+      if (isOrdersLoading) return false;
+      if (ordersHaveLoaded && !force) return true;
 
       const requestId = ++ordersRequestId;
       isOrdersLoading = true;
-      ordersContainer.setAttribute("aria-busy", "true");
+      if (!quiet) {
+        ordersContainer.setAttribute("aria-busy", "true");
 
-      if (refreshOrdersBtn) {
-        refreshOrdersBtn.disabled = true;
-        refreshOrdersBtn.textContent = "Refreshing…";
-      }
-      if (!ordersHaveLoaded) {
-        renderOrdersMessage("Loading orders…");
+        if (refreshOrdersBtn) {
+          refreshOrdersBtn.disabled = true;
+          refreshOrdersBtn.textContent = "Refreshing…";
+        }
+        if (!ordersHaveLoaded) {
+          renderOrdersMessage("Loading orders…");
+        }
       }
 
       try {
@@ -1184,25 +1357,35 @@
 
         const { data, error } = await query;
 
-        if (requestId !== ordersRequestId) return;
+        if (requestId !== ordersRequestId) return false;
         if (error) throw error;
 
         orders = Array.isArray(data) ? data : [];
         ordersHaveLoaded = true;
+        lastPollFailed = false;
         renderOrders();
+        updateConnectionState({ reloadOnRecover: false });
+        return true;
       } catch (err) {
-        if (requestId !== ordersRequestId) return;
+        if (requestId !== ordersRequestId) return false;
         console.error("Could not load orders in admin:", err);
-        ordersHaveLoaded = false;
-        if (ordersCountEl) ordersCountEl.textContent = "";
-        renderOrdersMessage("Could not load orders. Use Refresh to try again.");
+        lastPollFailed = true;
+        if (!quiet || !ordersHaveLoaded) {
+          ordersHaveLoaded = false;
+          if (ordersCountEl) ordersCountEl.textContent = "";
+          renderOrdersMessage("Could not load orders. Use Refresh to try again.");
+        }
+        updateConnectionState({ reloadOnRecover: false });
+        return false;
       } finally {
         if (requestId === ordersRequestId) {
           isOrdersLoading = false;
-          ordersContainer.setAttribute("aria-busy", "false");
-          if (refreshOrdersBtn) {
-            refreshOrdersBtn.disabled = false;
-            refreshOrdersBtn.textContent = "Refresh";
+          if (!quiet) {
+            ordersContainer.setAttribute("aria-busy", "false");
+            if (refreshOrdersBtn) {
+              refreshOrdersBtn.disabled = false;
+              refreshOrdersBtn.textContent = "Refresh";
+            }
           }
         }
       }
@@ -1408,18 +1591,22 @@
         if (activeTabName === "promos") loadPromosTab();
       }
 
-      // Start the Realtime subscription only after the existing admin role check confirms the user is authorized
+      // Start the Realtime subscription and 45s polling fallback after the admin role check confirms authorization
       subscribeToLiveOrders();
+      startOrdersPolling();
+      updateConnectionState({ reloadOnRecover: false });
     }
 
     function hideAdminContent() {
       // Invalidate any in-flight order request and clear cached order data
       ordersRequestId += 1;
       isOrdersLoading = false;
+      stopOrdersPolling();
       orders = [];
       ordersHaveLoaded = false;
       hasStartedTakingOrders = false;
       releaseScreenWakeLock();
+      resetConnectionState();
       syncWaitingOrdersAlarm();
       setSoundAlertsButtonState(false);
       currentUserRole = null;

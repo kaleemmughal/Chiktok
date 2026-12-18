@@ -1729,6 +1729,17 @@ button {
   margin-bottom: 14px;
 }
 
+.connection-lost-banner {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
 .promo-code-chip {
   font-family: var(--font-mono);
   font-size: 0.82rem;
