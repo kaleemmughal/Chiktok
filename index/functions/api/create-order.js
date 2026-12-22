@@ -1,6 +1,14 @@
 // File: functions/api/create-order.js (Day 10 — Validate & Price)
 const PK_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHADOW_MODE = true;
+
+function normalizeLineNote(raw) {
+  return raw
+    .replace(/\s+/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim();
+}
 
 // Earth radius 6371 km; e.g. haversineKm(0, 0, 0, 1) is about 111.19.
 function haversineKm(lat1, lng1, lat2, lng2) {
@@ -89,26 +97,86 @@ export async function onRequestPost(context) {
     lng = Math.round(parsedLng * 1e6) / 1e6;
   }
 
-  // 3. Validate cart items array & merge duplicate item IDs
+  // 3. Validate cart items array & merge duplicate lines (id + sorted option_ids + normalized note)
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 30) {
     return Response.json({ error: "Cart must contain between 1 and 30 items." }, { status: 400 });
   }
 
   const qtyById = new Map();
+  const lineMap = new Map();
+  const mergedLines = [];
   for (const entry of body.items) {
-    const id = Number(entry?.id);
-    const qty = Number(entry?.qty);
+    const rawId = entry?.id;
+    const rawQty = entry?.qty;
+    const id = typeof rawId === "boolean" || rawId === null || rawId === "" || Array.isArray(rawId) ? NaN : Number(rawId);
+    const qty = typeof rawQty === "boolean" || rawQty === null || rawQty === "" || Array.isArray(rawQty) ? NaN : Number(rawQty);
     if (!Number.isInteger(id) || id <= 0) {
       return Response.json({ error: `Invalid item id: ${entry?.id}` }, { status: 400 });
     }
     if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
       return Response.json({ error: `Quantity for item #${id} must be a whole number between 1 and 20.` }, { status: 400 });
     }
+
+    let sortedOptionIds = [];
+    if (entry?.option_ids !== undefined && entry?.option_ids !== null) {
+      if (!Array.isArray(entry.option_ids) || entry.option_ids.length > 20) {
+        return Response.json({ error: `Invalid options for item #${id}.` }, { status: 400 });
+      }
+      for (const optId of entry.option_ids) {
+        if (typeof optId !== "number" || !Number.isInteger(optId) || optId <= 0) {
+          return Response.json({ error: `Invalid option id for item #${id}.` }, { status: 400 });
+        }
+      }
+      sortedOptionIds = [...entry.option_ids].sort((a, b) => a - b);
+    }
+
+    let normalizedNote = "";
+    if (entry?.note !== undefined && entry?.note !== null) {
+      if (typeof entry.note !== "string") {
+        return Response.json({ error: `Invalid note for item #${id}.` }, { status: 400 });
+      }
+      normalizedNote = normalizeLineNote(entry.note);
+      if (normalizedNote.length > 140) {
+        return Response.json({ error: `Note for item #${id} cannot exceed 140 characters.` }, { status: 400 });
+      }
+    }
+
+    let expectedUnitPrice = null;
+    if (entry?.expected_unit_price !== undefined && entry?.expected_unit_price !== null) {
+      if (
+        typeof entry.expected_unit_price !== "number" ||
+        !Number.isInteger(entry.expected_unit_price) ||
+        entry.expected_unit_price < 0
+      ) {
+        return Response.json({ error: `Invalid expected price for item #${id}.` }, { status: 400 });
+      }
+      expectedUnitPrice = entry.expected_unit_price;
+    }
+
     const mergedQty = (qtyById.get(id) || 0) + qty;
     if (mergedQty > 20) {
       return Response.json({ error: `Total quantity for item #${id} cannot exceed 20.` }, { status: 400 });
     }
     qtyById.set(id, mergedQty);
+
+    const mergeKey = `${id}|${sortedOptionIds.join(",")}|${normalizedNote}`;
+    const existingLine = lineMap.get(mergeKey);
+    if (existingLine) {
+      existingLine.quantity += qty;
+      if (expectedUnitPrice !== null && existingLine.expected_unit_price === null) {
+        existingLine.expected_unit_price = expectedUnitPrice;
+      }
+    } else {
+      const line = {
+        item_id: id,
+        quantity: qty,
+        option_ids: sortedOptionIds,
+        note: normalizedNote,
+        expected_unit_price: expectedUnitPrice
+      };
+      lineMap.set(mergeKey, line);
+      mergedLines.push(line);
+    }
   }
 
   // 3b. Resolve optional authenticated user from Authorization header
@@ -433,73 +501,237 @@ export async function onRequestPost(context) {
     );
   }
 
-  // 6. Fetch real prices & availability from Supabase using secret_role key
-  const uniqueIds = Array.from(qtyById.keys());
-  const inFilter = `(${uniqueIds.join(",")})`;
-  const dbRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/menu_items?id=in.${inFilter}&select=id,name,price,is_available`,
-    {
+  // 6 & 7. Price & validate cart lines via price_cart_lines RPC (with legacy shadow pricing)
+  async function legacyPlainPrice(items, resolvedBranch) {
+    const uniqueIds = Array.from(new Set(items.map(item => item.item_id)));
+    if (uniqueIds.length === 0) return new Map();
+
+    const inFilter = `(${uniqueIds.join(",")})`;
+    const dbRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/menu_items?id=in.${inFilter}&select=id,name,price,is_available`,
+      {
+        headers: {
+          apikey: env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+        }
+      }
+    );
+
+    if (!dbRes.ok) {
+      throw new Error("Database lookup failed.");
+    }
+    const dbItems = await dbRes.json();
+    const dbMap = new Map(dbItems.map(item => [item.id, item]));
+
+    const branchMenuRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/branch_menu_items?branch_id=eq.${resolvedBranch.id}&menu_item_id=in.${inFilter}&select=menu_item_id,is_available,price_override`,
+      {
+        headers: {
+          apikey: env.SUPABASE_SECRET_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
+        }
+      }
+    );
+
+    if (!branchMenuRes.ok) {
+      console.error("Branch menu lookup failed:", await branchMenuRes.text());
+      throw new Error("Database lookup failed.");
+    }
+    const branchMenuItems = await branchMenuRes.json();
+    const branchMenuMap = new Map(
+      (Array.isArray(branchMenuItems) ? branchMenuItems : []).map(row => [row.menu_item_id, row])
+    );
+
+    const priceMap = new Map();
+    for (const id of uniqueIds) {
+      const dbItem = dbMap.get(id);
+      if (!dbItem) continue;
+      const override = branchMenuMap.get(id);
+      const unitPrice =
+        override && override.price_override != null ? override.price_override : dbItem.price;
+      priceMap.set(id, unitPrice);
+    }
+    return priceMap;
+  }
+
+  let priceRes;
+  try {
+    priceRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/price_cart_lines`, {
+      method: "POST",
       headers: {
         apikey: env.SUPABASE_SECRET_KEY,
-        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
-      }
-    }
-  );
-
-  if (!dbRes.ok) {
+        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        p_branch_id: branchId,
+        p_lines: mergedLines.map((line, index) => ({
+          line_ref: index,
+          item_id: line.item_id,
+          quantity: line.quantity,
+          option_ids: line.option_ids,
+          expected_unit_price: line.expected_unit_price
+        }))
+      })
+    });
+  } catch (err) {
+    console.error("price_cart_lines RPC failed:", err?.message || err);
     return Response.json({ error: "Database lookup failed." }, { status: 500 });
   }
-  const dbItems = await dbRes.json();
-  const dbMap = new Map(dbItems.map(item => [item.id, item]));
 
-  const branchMenuRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/branch_menu_items?branch_id=eq.${branchId}&menu_item_id=in.${inFilter}&select=menu_item_id,is_available,price_override`,
-    {
-      headers: {
-        apikey: env.SUPABASE_SECRET_KEY,
-        Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
-      }
-    }
-  );
-
-  if (!branchMenuRes.ok) {
-    console.error("Branch menu lookup failed:", await branchMenuRes.text());
+  if (!priceRes.ok) {
+    console.error("price_cart_lines RPC error:", priceRes.status, await priceRes.text().catch(() => ""));
     return Response.json({ error: "Database lookup failed." }, { status: 500 });
   }
-  const branchMenuItems = await branchMenuRes.json();
-  const branchMenuMap = new Map(
-    (Array.isArray(branchMenuItems) ? branchMenuItems : []).map(row => [row.menu_item_id, row])
-  );
 
-  // 7. Ensure every requested item exists AND is currently available
-  let subtotal = 0;
+  let priceResult;
+  try {
+    priceResult = await priceRes.json();
+  } catch (err) {
+    console.error("price_cart_lines RPC invalid JSON:", err?.message || err);
+    return Response.json({ error: "Database lookup failed." }, { status: 500 });
+  }
+
+  if (!priceResult || typeof priceResult !== "object") {
+    console.error("price_cart_lines RPC returned unexpected payload");
+    return Response.json({ error: "Database lookup failed." }, { status: 500 });
+  }
+
+  if (priceResult.error) {
+    if (priceResult.error === "branch_unavailable") {
+      return Response.json({ error: "That branch is not available." }, { status: 400 });
+    }
+    return Response.json({ error: "Invalid cart." }, { status: 400 });
+  }
+
+  const rpcLines = Array.isArray(priceResult.lines) ? priceResult.lines : [];
+
+  for (const rpcLine of rpcLines) {
+    const issues = Array.isArray(rpcLine?.issues) ? rpcLine.issues : [];
+    for (const issue of issues) {
+      const code = typeof issue === "string" ? issue : issue?.code;
+      if (code === "bad_input") {
+        return Response.json({ error: "Invalid cart." }, { status: 400 });
+      }
+    }
+  }
+
+  for (const rpcLine of rpcLines) {
+    const issues = Array.isArray(rpcLine?.issues) ? rpcLine.issues : [];
+    for (const issue of issues) {
+      const code = typeof issue === "string" ? issue : issue?.code;
+      if (code === "item_missing") {
+        return Response.json({ error: `Menu item #${rpcLine.item_id} does not exist.` }, { status: 400 });
+      }
+      if (code === "item_unavailable") {
+        return Response.json({ error: `Sorry, "${rpcLine.item_name}" is currently sold out.` }, { status: 400 });
+      }
+      if (code === "item_unavailable_branch") {
+        return Response.json(
+          { error: `Sorry, "${rpcLine.item_name}" is not available at ${branch.name}.` },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
+  const cartInvalidLines = [];
+  const priceChangedLines = [];
+  for (const rpcLine of rpcLines) {
+    const issues = Array.isArray(rpcLine?.issues) ? rpcLine.issues : [];
+    if (issues.length === 0) continue;
+    const hasOtherIssue = issues.some(issue => {
+      const code = typeof issue === "string" ? issue : issue?.code;
+      return code !== "price_changed";
+    });
+    const hasPriceChanged = issues.some(issue => {
+      const code = typeof issue === "string" ? issue : issue?.code;
+      return code === "price_changed";
+    });
+    if (hasOtherIssue) {
+      cartInvalidLines.push({
+        line_ref: rpcLine.line_ref,
+        item_id: rpcLine.item_id,
+        issues: rpcLine.issues
+      });
+    } else if (hasPriceChanged) {
+      priceChangedLines.push({
+        line_ref: rpcLine.line_ref,
+        item_id: rpcLine.item_id,
+        item_name: rpcLine.item_name,
+        expected_unit_price: rpcLine.expected_unit_price,
+        unit_price: rpcLine.unit_price
+      });
+    }
+  }
+
+  if (cartInvalidLines.length > 0) {
+    return Response.json(
+      {
+        error: "Some items in your cart changed. Please review your cart.",
+        code: "cart_invalid",
+        lines: cartInvalidLines
+      },
+      { status: 409 }
+    );
+  }
+
+  if (priceChangedLines.length > 0) {
+    return Response.json(
+      {
+        error: "Some prices changed. Please review and confirm.",
+        code: "price_changed",
+        lines: priceChangedLines,
+        subtotal: priceResult.subtotal
+      },
+      { status: 409 }
+    );
+  }
+
+  let legacyPriceMap = null;
+  if (SHADOW_MODE) {
+    const plainLines = mergedLines.filter(line => line.option_ids.length === 0);
+    if (plainLines.length > 0) {
+      try {
+        legacyPriceMap = await legacyPlainPrice(plainLines, branch);
+      } catch (err) {
+        console.error("Legacy shadow pricing failed:", err?.message || err);
+        return Response.json({ error: "Database lookup failed." }, { status: 500 });
+      }
+    }
+  }
+
   const verifiedItems = [];
+  for (let i = 0; i < rpcLines.length; i++) {
+    const rpcLine = rpcLines[i];
+    const lineIndex = Number(rpcLine.line_ref);
+    const mergedLine = Number.isInteger(lineIndex) && mergedLines[lineIndex]
+      ? mergedLines[lineIndex]
+      : mergedLines[i];
+    const hasOptions = mergedLine ? mergedLine.option_ids.length > 0 : false;
 
-  for (const [id, qty] of qtyById.entries()) {
-    const dbItem = dbMap.get(id);
-    if (!dbItem) {
-      return Response.json({ error: `Menu item #${id} does not exist.` }, { status: 400 });
+    let unitPrice = rpcLine.unit_price;
+    if (SHADOW_MODE && !hasOptions && legacyPriceMap && legacyPriceMap.has(rpcLine.item_id)) {
+      const legacyUnitPrice = legacyPriceMap.get(rpcLine.item_id);
+      if (legacyUnitPrice !== rpcLine.unit_price) {
+        console.error("PRICE_SHADOW_MISMATCH", rpcLine.item_id, legacyUnitPrice, rpcLine.unit_price);
+      }
+      unitPrice = legacyUnitPrice;
     }
-    if (!dbItem.is_available) {
-      return Response.json({ error: `Sorry, "${dbItem.name}" is currently sold out.` }, { status: 400 });
-    }
-    const override = branchMenuMap.get(id);
-    if (override?.is_available === false) {
-      return Response.json(
-        { error: `Sorry, "${dbItem.name}" is not available at ${branch.name}.` },
-        { status: 400 }
-      );
-    }
-    const unitPrice =
-      override && override.price_override != null ? override.price_override : dbItem.price;
-    subtotal += unitPrice * qty;
+
     verifiedItems.push({
-      menu_item_id: dbItem.id,
-      name: dbItem.name,
+      menu_item_id: rpcLine.item_id,
+      name: rpcLine.item_name,
       unit_price: unitPrice,
-      quantity: qty
+      quantity: rpcLine.quantity,
+      options: hasOptions && rpcLine.options != null ? rpcLine.options : {},
+      note: mergedLine && mergedLine.note ? mergedLine.note : null
     });
   }
+
+  const subtotal = SHADOW_MODE
+    ? verifiedItems.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
+    : priceResult.subtotal;
 
   // 8. Compute server-authoritative delivery fee & total, then insert into `orders`
   let delivery_fee = 0;
@@ -700,7 +932,9 @@ export async function onRequestPost(context) {
     menu_item_id: item.menu_item_id,
     name: item.name,
     unit_price: item.unit_price,
-    quantity: item.quantity
+    quantity: item.quantity,
+    options: item.options,
+    note: item.note
   }));
 
   const itemsRes = await fetch(`${env.SUPABASE_URL}/rest/v1/order_items`, {
