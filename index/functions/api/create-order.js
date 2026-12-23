@@ -659,7 +659,7 @@ export async function onRequestPost(context) {
         line_ref: rpcLine.line_ref,
         item_id: rpcLine.item_id,
         item_name: rpcLine.item_name,
-        expected_unit_price: rpcLine.expected_unit_price,
+        expected_unit_price: issues.find(i => i.code === "price_changed")?.expected_unit_price,
         unit_price: rpcLine.unit_price
       });
     }
@@ -724,7 +724,7 @@ export async function onRequestPost(context) {
       name: rpcLine.item_name,
       unit_price: unitPrice,
       quantity: rpcLine.quantity,
-      options: hasOptions && rpcLine.options != null ? rpcLine.options : {},
+      options: hasOptions && rpcLine.snapshot != null ? rpcLine.snapshot : {},
       note: mergedLine && mergedLine.note ? mergedLine.note : null
     });
   }
