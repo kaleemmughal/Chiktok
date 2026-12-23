@@ -133,7 +133,7 @@
       const { data, error } = await supabaseClient
         .from("orders")
         .select(
-          "id, order_number, tracking_token, status, order_type, subtotal, delivery_fee, discount, total, created_at, branch_id, branches(id, name, city), order_items(menu_item_id, name, quantity, unit_price)"
+          "id, order_number, tracking_token, status, order_type, subtotal, delivery_fee, discount, total, created_at, branch_id, branches(id, name, city), order_items(menu_item_id, name, quantity, unit_price, options, note)"
         )
         .eq("user_id", currentUser.id)
         .order("created_at", { ascending: false })
@@ -327,6 +327,33 @@
         note.className = "myo-item-unavailable-note";
         note.textContent = " (unavailable)";
         li.appendChild(note);
+      }
+
+      const optionLines =
+        typeof formatOrderItemOptions === "function"
+          ? formatOrderItemOptions(item.options)
+          : [];
+      const itemNote = typeof item.note === "string" ? item.note.trim() : "";
+
+      optionLines.forEach((lineText) => {
+        const optEl = document.createElement("div");
+        optEl.className = "myo-item-option";
+        optEl.style.fontSize = "0.9rem";
+        optEl.style.lineHeight = "1.35";
+        optEl.style.marginTop = "2px";
+        optEl.textContent = lineText;
+        li.appendChild(optEl);
+      });
+
+      if (itemNote) {
+        const noteEl = document.createElement("div");
+        noteEl.className = "myo-item-note";
+        noteEl.style.fontSize = "0.9rem";
+        noteEl.style.lineHeight = "1.35";
+        noteEl.style.fontStyle = "italic";
+        noteEl.style.marginTop = "2px";
+        noteEl.textContent = "Note: " + itemNote;
+        li.appendChild(noteEl);
       }
 
       itemsList.appendChild(li);

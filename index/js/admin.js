@@ -645,6 +645,32 @@
           row.appendChild(
             makeElement("span", "order-item-price", formatOrderMoney(unitPrice * quantity))
           );
+
+          const optionLines =
+            typeof window.formatOrderItemOptions === "function"
+              ? window.formatOrderItemOptions(safeItem.options)
+              : [];
+          const itemNote = typeof safeItem.note === "string" ? safeItem.note.trim() : "";
+
+          optionLines.forEach(function (lineText) {
+            const optEl = makeElement("div", "order-item-option", lineText);
+            optEl.style.fontSize = "0.95rem";
+            optEl.style.lineHeight = "1.35";
+            optEl.style.marginTop = "2px";
+            optEl.style.paddingLeft = "1.2rem";
+            row.appendChild(optEl);
+          });
+
+          if (itemNote) {
+            const noteEl = makeElement("div", "order-item-note", "Note: " + itemNote);
+            noteEl.style.fontSize = "0.95rem";
+            noteEl.style.lineHeight = "1.35";
+            noteEl.style.fontStyle = "italic";
+            noteEl.style.marginTop = "2px";
+            noteEl.style.paddingLeft = "1.2rem";
+            row.appendChild(noteEl);
+          }
+
           itemsList.appendChild(row);
         });
       }

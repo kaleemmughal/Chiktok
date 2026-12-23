@@ -97,6 +97,47 @@ function formatPrice(n) {
   return CONFIG.currencySymbol + " " + Number(n).toLocaleString(locale);
 }
 
+function formatOrderItemOptions(snapshot) {
+  try {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+      return [];
+    }
+    const groups = Array.isArray(snapshot.groups) ? snapshot.groups : [];
+    const lines = [];
+    for (const group of groups) {
+      if (!group || typeof group !== "object") continue;
+      const selections = Array.isArray(group.selections) ? group.selections : [];
+      const names = [];
+      for (const sel of selections) {
+        if (!sel || typeof sel !== "object") continue;
+        const name = typeof sel.name === "string" ? sel.name.trim() : "";
+        if (!name) continue;
+        const qty = Number(sel.qty);
+        if (Number.isFinite(qty) && qty > 1) {
+          names.push(`${name} x${qty}`);
+        } else {
+          names.push(name);
+        }
+      }
+      if (names.length === 0) continue;
+      const rawLabel =
+        typeof group.label === "string" && group.label.trim()
+          ? group.label.trim()
+          : typeof group.group_name === "string" && group.group_name.trim()
+          ? group.group_name.trim()
+          : "";
+      lines.push(rawLabel ? `${rawLabel}: ${names.join(", ")}` : names.join(", "));
+    }
+    return lines;
+  } catch (e) {
+    return [];
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.formatOrderItemOptions = formatOrderItemOptions;
+}
+
 /* ---------- Central Branding & Theme ---------- */
 function applyBrandTheme() {
   if (typeof document === "undefined" || !CONFIG.colors) return;

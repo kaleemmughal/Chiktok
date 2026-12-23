@@ -440,6 +440,30 @@ function buildSummaryPanel(order, status, isPickup) {
       const row = makeElement("li", "track-item");
       const info = makeElement("div", "track-item-info");
       info.appendChild(makeElement("span", "track-item-name", safeItem.name || "Item"));
+
+      const optionLines =
+        typeof formatOrderItemOptions === "function"
+          ? formatOrderItemOptions(safeItem.options)
+          : [];
+      const itemNote = typeof safeItem.note === "string" ? safeItem.note.trim() : "";
+
+      optionLines.forEach(function (lineText) {
+        const optEl = makeElement("span", "track-item-option", lineText);
+        optEl.style.fontSize = "0.9rem";
+        optEl.style.lineHeight = "1.35";
+        optEl.style.marginTop = "2px";
+        info.appendChild(optEl);
+      });
+
+      if (itemNote) {
+        const noteEl = makeElement("span", "track-item-note", "Note: " + itemNote);
+        noteEl.style.fontSize = "0.9rem";
+        noteEl.style.lineHeight = "1.35";
+        noteEl.style.fontStyle = "italic";
+        noteEl.style.marginTop = "2px";
+        info.appendChild(noteEl);
+      }
+
       info.appendChild(
         makeElement(
           "span",
