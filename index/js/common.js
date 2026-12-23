@@ -594,12 +594,114 @@ function imgUrl(url, w = 640) {
   return `${url}?auto=format&fit=crop&w=${w}&q=80`;
 }
 
-/* ---------- Cart (id + quantity ONLY) ---------- */
+/* ---------- Cart (line shape with options & note) ---------- */
+const CART_MAX_LINES = 30;
+const CART_MAX_QTY_PER_ITEM = 20;
+const CART_MAX_NOTE_LENGTH = 140;
+
+function normalizeCartNote(raw) {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/\s+/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim()
+    .slice(0, CART_MAX_NOTE_LENGTH);
+}
+
+function normalizeOptionIds(raw) {
+  if (!Array.isArray(raw)) return [];
+  const valid = [];
+  for (const val of raw) {
+    if (typeof val === "boolean" || val === null || val === "" || Array.isArray(val)) continue;
+    const n = Number(val);
+    if (Number.isInteger(n) && n > 0) {
+      valid.push(n);
+    }
+    if (valid.length >= 20) break;
+  }
+  valid.sort((a, b) => a - b);
+  return valid;
+}
+
+function normalizeOptionNames(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s) => typeof s === "string")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function computeCartLineKey(id, optionIds, note) {
+  const sorted = Array.isArray(optionIds)
+    ? [...optionIds].sort((a, b) => a - b)
+    : [];
+  const input = `${Number(id)}|${sorted.join(",")}|${String(note || "")}`;
+  let h1 = 2166136261;
+  let h2 = 2246822507;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 16777619);
+    h2 ^= ch;
+    h2 = Math.imul(h2, 3266489917);
+  }
+  return "c" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+
+function normalizeCartLine(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const rawId = entry.id;
+  const rawQty = entry.quantity;
+  if (
+    typeof rawId === "boolean" ||
+    rawId === null ||
+    rawId === "" ||
+    Array.isArray(rawId) ||
+    typeof rawQty === "boolean" ||
+    rawQty === null ||
+    rawQty === "" ||
+    Array.isArray(rawQty)
+  ) {
+    return null;
+  }
+  const id = Number(rawId);
+  const quantity = Number(rawQty);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  if (!Number.isInteger(quantity) || quantity < 1) return null;
+
+  const optionIds = normalizeOptionIds(entry.optionIds);
+  const optionNames = normalizeOptionNames(entry.optionNames);
+  const note = normalizeCartNote(entry.note);
+  const displayUnitPrice =
+    typeof entry.displayUnitPrice === "number" &&
+    Number.isFinite(entry.displayUnitPrice) &&
+    entry.displayUnitPrice >= 0
+      ? entry.displayUnitPrice
+      : null;
+  const key = computeCartLineKey(id, optionIds, note);
+
+  return {
+    key,
+    id,
+    quantity,
+    optionIds,
+    optionNames,
+    note,
+    displayUnitPrice,
+  };
+}
+
 function getCart() {
   try {
     const raw = localStorage.getItem(CART_KEY);
-    const cart = raw ? JSON.parse(raw) : [];
-    return Array.isArray(cart) ? cart : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    const upgraded = [];
+    for (const entry of parsed) {
+      const line = normalizeCartLine(entry);
+      if (line) upgraded.push(line);
+    }
+    return upgraded;
   } catch (e) {
     return [];
   }
@@ -607,7 +709,10 @@ function getCart() {
 
 function saveCart(cart) {
   try {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    const normalized = Array.isArray(cart)
+      ? cart.map((entry) => normalizeCartLine(entry)).filter(Boolean)
+      : [];
+    localStorage.setItem(CART_KEY, JSON.stringify(normalized));
   } catch (e) {
     /* storage unavailable — fail silently */
   }
@@ -618,26 +723,168 @@ function getCartCount() {
 }
 
 function getCartQuantity(id) {
-  const entry = getCart().find((i) => String(i.id) === String(id));
-  return entry ? Number(entry.quantity) || 0 : 0;
+  const numId = Number(id);
+  return getCart().reduce(
+    (sum, i) => (Number(i.id) === numId ? sum + (Number(i.quantity) || 0) : sum),
+    0
+  );
+}
+
+function addCartLine(id, quantity = 1, extra = {}) {
+  const numId =
+    typeof id === "boolean" || id === null || id === "" || Array.isArray(id)
+      ? NaN
+      : Number(id);
+  const numQty =
+    typeof quantity === "boolean" ||
+    quantity === null ||
+    quantity === "" ||
+    Array.isArray(quantity)
+      ? NaN
+      : Number(quantity);
+
+  if (!Number.isInteger(numId) || numId <= 0) {
+    return { ok: false, reason: "invalid_item" };
+  }
+  if (!Number.isInteger(numQty) || numQty < 1) {
+    return { ok: false, reason: "invalid_quantity" };
+  }
+
+  const opts = extra && typeof extra === "object" ? extra : {};
+  const optionIds = normalizeOptionIds(opts.optionIds);
+  const optionNames = normalizeOptionNames(opts.optionNames);
+  const note = normalizeCartNote(opts.note);
+  const displayUnitPrice =
+    typeof opts.displayUnitPrice === "number" &&
+    Number.isFinite(opts.displayUnitPrice) &&
+    opts.displayUnitPrice >= 0
+      ? opts.displayUnitPrice
+      : null;
+  const key = computeCartLineKey(numId, optionIds, note);
+
+  const cart = getCart();
+  const totalForItem = cart.reduce(
+    (sum, line) => (line.id === numId ? sum + line.quantity : sum),
+    0
+  );
+  if (totalForItem + numQty > CART_MAX_QTY_PER_ITEM) {
+    return { ok: false, reason: "max_quantity_per_item" };
+  }
+
+  const existing = cart.find((line) => line.key === key);
+  if (existing) {
+    existing.quantity += numQty;
+    if (optionNames.length > 0) existing.optionNames = optionNames;
+    if (displayUnitPrice !== null) existing.displayUnitPrice = displayUnitPrice;
+  } else {
+    if (cart.length >= CART_MAX_LINES) {
+      return { ok: false, reason: "max_lines" };
+    }
+    cart.push({
+      key,
+      id: numId,
+      quantity: numQty,
+      optionIds,
+      optionNames,
+      note,
+      displayUnitPrice,
+    });
+  }
+
+  saveCart(cart);
+  updateCartBadge();
+  return { ok: true, key, cart };
+}
+
+function setCartLineQuantity(key, quantity) {
+  const numQty =
+    typeof quantity === "boolean" ||
+    quantity === null ||
+    quantity === "" ||
+    Array.isArray(quantity)
+      ? NaN
+      : Number(quantity);
+  if (!Number.isInteger(numQty)) {
+    return { ok: false, reason: "invalid_quantity" };
+  }
+
+  let cart = getCart();
+  const target = cart.find((line) => line.key === key);
+  if (!target) {
+    return { ok: false, reason: "line_not_found" };
+  }
+
+  if (numQty <= 0) {
+    cart = cart.filter((line) => line.key !== key);
+    saveCart(cart);
+    updateCartBadge();
+    return { ok: true, key, cart };
+  }
+
+  const otherQty = cart.reduce(
+    (sum, line) =>
+      line.key !== key && line.id === target.id ? sum + line.quantity : sum,
+    0
+  );
+  if (otherQty + numQty > CART_MAX_QTY_PER_ITEM) {
+    return { ok: false, reason: "max_quantity_per_item" };
+  }
+
+  target.quantity = numQty;
+  saveCart(cart);
+  updateCartBadge();
+  return { ok: true, key, cart };
+}
+
+function removeCartLine(key) {
+  const cart = getCart().filter((line) => line.key !== key);
+  saveCart(cart);
+  updateCartBadge();
+  return { ok: true, key, cart };
+}
+
+function updateCartLinePrice(key, price) {
+  const cart = getCart();
+  const target = cart.find((line) => line.key === key);
+  if (!target) {
+    return { ok: false, reason: "line_not_found" };
+  }
+
+  if (price === null || price === undefined) {
+    target.displayUnitPrice = null;
+  } else if (typeof price === "number" && Number.isFinite(price) && price >= 0) {
+    target.displayUnitPrice = price;
+  } else {
+    return { ok: false, reason: "invalid_price" };
+  }
+
+  saveCart(cart);
+  return { ok: true, key, displayUnitPrice: target.displayUnitPrice, cart };
 }
 
 function addToCart(id, qty = 1) {
-  setCartQuantity(id, getCartQuantity(id) + qty);
+  return addCartLine(id, qty, {});
 }
 
 function setCartQuantity(id, qty) {
+  const numId = Number(id);
+  const numQty = Number(qty);
   let cart = getCart();
-  if (qty <= 0) {
-    cart = cart.filter((i) => String(i.id) !== String(id));
-  } else {
-    const existing = cart.find((i) => String(i.id) === String(id));
-    if (existing) existing.quantity = qty;
-    else cart.push({ id: String(id), quantity: qty });
+  if (numQty <= 0) {
+    cart = cart.filter((i) => i.id !== numId);
+    saveCart(cart);
+    updateCartBadge();
+    return cart;
   }
-  saveCart(cart);
-  updateCartBadge();
-  return cart;
+
+  const plainKey = computeCartLineKey(numId, [], "");
+  const existing = cart.find((i) => i.key === plainKey);
+  if (existing) {
+    const res = setCartLineQuantity(plainKey, numQty);
+    return res.ok ? res.cart : cart;
+  }
+  const res = addCartLine(numId, numQty, {});
+  return res.ok ? res.cart : cart;
 }
 
 function clearCart() {
@@ -645,6 +892,177 @@ function clearCart() {
     localStorage.removeItem(CART_KEY);
   } catch (e) {}
   updateCartBadge();
+}
+
+/* ---------- Item options & cart pricing (via Supabase RPC) ---------- */
+const ITEM_OPTIONS_CACHE_TTL_MS = 60000;
+let _itemOptionsCacheBranchId = null;
+let _itemOptionsCacheData = new Map();
+let _itemOptionsCacheTime = 0;
+let _itemOptionsCacheIsFull = false;
+
+function getSupabaseRpcClient() {
+  return (
+    supabaseClient ||
+    (typeof window !== "undefined" && window.supabase?.createClient
+      ? (window.supabaseClient = window.supabase.createClient(
+          CONFIG.supabaseUrl,
+          CONFIG.supabaseKey
+        ))
+      : null)
+  );
+}
+
+async function fetchItemOptions(branchId, itemIds) {
+  try {
+    const bId = Number(branchId);
+    if (!Number.isInteger(bId) || bId <= 0) return null;
+
+    const client = getSupabaseRpcClient();
+    if (!client) return null;
+
+    if (String(_itemOptionsCacheBranchId) !== String(bId)) {
+      _itemOptionsCacheBranchId = bId;
+      _itemOptionsCacheData = new Map();
+      _itemOptionsCacheTime = 0;
+      _itemOptionsCacheIsFull = false;
+    }
+
+    const requestedIds = Array.isArray(itemIds)
+      ? itemIds
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0)
+          .slice(0, 100)
+      : [];
+    const isFullFetch = requestedIds.length === 0;
+    const isCacheFresh =
+      _itemOptionsCacheTime > 0 &&
+      Date.now() - _itemOptionsCacheTime < ITEM_OPTIONS_CACHE_TTL_MS;
+
+    if (isCacheFresh) {
+      if (isFullFetch && _itemOptionsCacheIsFull) {
+        return new Map(_itemOptionsCacheData);
+      }
+      if (!isFullFetch && requestedIds.every((id) => _itemOptionsCacheData.has(id))) {
+        const subset = new Map();
+        for (const id of requestedIds) {
+          subset.set(id, _itemOptionsCacheData.get(id));
+        }
+        return subset;
+      }
+    }
+
+    const params = { p_branch_id: bId };
+    if (!isFullFetch) {
+      params.p_item_ids = requestedIds;
+    }
+
+    const { data, error } = await client.rpc("resolve_item_options", params);
+    if (error) {
+      console.error("Error fetching item options:", error);
+      return null;
+    }
+
+    const rows = Array.isArray(data) ? data : [];
+    const grouped = new Map();
+    const groupMaps = new Map();
+
+    for (const row of rows) {
+      if (!row || row.menu_item_id == null) continue;
+      const itemId = Number(row.menu_item_id);
+
+      let itemEntry = grouped.get(itemId);
+      if (!itemEntry) {
+        itemEntry = {
+          orderable: Boolean(row.item_orderable),
+          issue: row.item_issue || null,
+          fromPrice: row.item_from_price ?? null,
+          groups: [],
+        };
+        grouped.set(itemId, itemEntry);
+        groupMaps.set(itemId, new Map());
+      }
+
+      if (row.group_id == null) continue;
+      const itemGroups = groupMaps.get(itemId);
+      let groupEntry = itemGroups.get(row.group_id);
+      if (!groupEntry) {
+        groupEntry = {
+          groupId: row.group_id,
+          label: row.group_label || row.group_name || "",
+          priceMode: row.price_mode,
+          minSelect: row.min_select,
+          maxSelect: row.max_select,
+          options: [],
+        };
+        itemGroups.set(row.group_id, groupEntry);
+        itemEntry.groups.push(groupEntry);
+      }
+
+      if (row.option_id !== null && row.option_id !== undefined) {
+        groupEntry.options.push({
+          id: row.option_id,
+          name: row.option_name,
+          price: row.price ?? null,
+          selectable: Boolean(row.is_selectable),
+          reason: row.unavailable_reason || null,
+        });
+      }
+    }
+
+    if (isFullFetch) {
+      _itemOptionsCacheData = new Map(grouped);
+      _itemOptionsCacheIsFull = true;
+    } else {
+      if (!isCacheFresh) {
+        _itemOptionsCacheData = new Map();
+        _itemOptionsCacheIsFull = false;
+      }
+      for (const [k, v] of grouped.entries()) {
+        _itemOptionsCacheData.set(k, v);
+      }
+    }
+    _itemOptionsCacheTime = Date.now();
+
+    return grouped;
+  } catch (err) {
+    console.error("Failed to fetch item options:", err);
+    return null;
+  }
+}
+
+async function priceCartLines(branchId, lines) {
+  try {
+    const bId = Number(branchId);
+    if (!Number.isInteger(bId) || bId <= 0 || !Array.isArray(lines)) {
+      return null;
+    }
+
+    const client = getSupabaseRpcClient();
+    if (!client) return null;
+
+    const { data, error } = await client.rpc("price_cart_lines", {
+      p_branch_id: bId,
+      p_lines: lines,
+    });
+    if (error) {
+      console.error("Error pricing cart lines:", error);
+      return null;
+    }
+    return data ?? null;
+  } catch (err) {
+    console.error("Failed to price cart lines:", err);
+    return null;
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addCartLine = addCartLine;
+  window.setCartLineQuantity = setCartLineQuantity;
+  window.removeCartLine = removeCartLine;
+  window.updateCartLinePrice = updateCartLinePrice;
+  window.fetchItemOptions = fetchItemOptions;
+  window.priceCartLines = priceCartLines;
 }
 
 /* ---------- Temporary messages (survive a page redirect) ---------- */
