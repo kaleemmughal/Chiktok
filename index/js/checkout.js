@@ -15,6 +15,10 @@ let isSubmitting = false;
 let isStoreClosed = false;
 let storeClosedReason = "We are currently closed for orders.";
 let hasUnavailableItems = false;
+let pricedCartMap = new Map(); // line_ref (key) -> rpc line
+let priceNotices = []; // array of plain strings
+let pricingWarning = "";
+let serverInvalidLines = null; // map of line_ref -> issues from 409 cart_invalid
 let savedAddresses = [];
 let isSignedInCustomer = false;
 let deliveryPin = null; // { lat, lng } or null
@@ -81,6 +85,8 @@ async function init() {
       if (getCartCount() === 0) return;
       try {
         menu = await getEffectiveMenu(branch ? branch.id : null);
+        serverInvalidLines = null;
+        await refreshCartPricing(branch ? branch.id : null);
         computeTotals();
         renderSummary();
         schedulePromoRevalidation();
@@ -101,6 +107,7 @@ async function init() {
         ? BranchStore.getActiveBranch()
         : null;
     menu = await getEffectiveMenu(activeBranch ? activeBranch.id : null);
+    await refreshCartPricing(activeBranch ? activeBranch.id : null);
     computeTotals();
     renderBranchInfo();
     renderSummary();
@@ -457,22 +464,171 @@ function renderBranchInfo() {
   }
 }
 
-/* ---------- Totals (prices always from Supabase) ---------- */
+/* ---------- Totals (authoritative pricing via price_cart_lines) ---------- */
+function formatPriceNoticeText(itemName, optionNames, oldPrice, newPrice) {
+  const optLabel =
+    Array.isArray(optionNames) && optionNames.length > 0
+      ? ` (${optionNames.join(", ")})`
+      : "";
+  return `${itemName}${optLabel}: ${formatPrice(oldPrice)} is now ${formatPrice(newPrice)}`;
+}
+
+function getOptionDisplayName(issue, entry) {
+  if (issue && typeof issue.option_name === "string" && issue.option_name.trim()) {
+    return issue.option_name.trim();
+  }
+  if (issue && issue.option_id != null && entry && Array.isArray(entry.optionIds)) {
+    const idx = entry.optionIds.indexOf(Number(issue.option_id));
+    if (idx !== -1 && Array.isArray(entry.optionNames) && entry.optionNames[idx]) {
+      return entry.optionNames[idx];
+    }
+  }
+  return "This option";
+}
+
+function formatCheckoutIssueMessage(issue, entry, branchName) {
+  const code = typeof issue === "string" ? issue : issue?.code;
+  const optName = getOptionDisplayName(issue, entry);
+  switch (code) {
+    case "option_removed":
+      return `${optName} is no longer offered`;
+    case "option_inactive":
+    case "option_unavailable_branch":
+      return `${optName} is not available at this branch right now`;
+    case "option_no_price":
+    case "option_invalid_price":
+      return `${optName} cannot be ordered right now`;
+    case "group_rules_changed":
+      return "Please choose your options again";
+    case "duplicate_option":
+      return `${optName} was selected more than once`;
+    case "item_missing":
+      return "This item is no longer on the menu";
+    case "item_unavailable":
+      return "Sorry, this item is currently sold out";
+    case "item_unavailable_branch":
+      return `Not available at ${branchName}`;
+    default:
+      return "Please review this item";
+  }
+}
+
+function isOptionIssueCode(code) {
+  return (
+    code === "option_removed" ||
+    code === "option_inactive" ||
+    code === "option_unavailable_branch" ||
+    code === "option_no_price" ||
+    code === "option_invalid_price" ||
+    code === "group_rules_changed" ||
+    code === "duplicate_option"
+  );
+}
+
+async function refreshCartPricing(branchId) {
+  const cart = getCart();
+  pricedCartMap = new Map();
+  priceNotices = [];
+  pricingWarning = "";
+
+  if (!branchId || cart.length === 0 || typeof priceCartLines !== "function") {
+    return;
+  }
+
+  const rpcInput = cart.map((entry) => ({
+    line_ref: entry.key,
+    item_id: Number(entry.id),
+    quantity: Number(entry.quantity),
+    option_ids: Array.isArray(entry.optionIds) ? entry.optionIds : [],
+    expected_unit_price:
+      entry.displayUnitPrice !== null && entry.displayUnitPrice !== undefined
+        ? entry.displayUnitPrice
+        : null,
+  }));
+
+  const res = await priceCartLines(branchId, rpcInput);
+  if (!res || res.error || !Array.isArray(res.lines)) {
+    pricingWarning =
+      "Could not verify the latest prices right now. Final prices will be confirmed when you place your order.";
+    return;
+  }
+
+  const cartByKey = new Map(cart.map((e) => [e.key, e]));
+  for (const rpcLine of res.lines) {
+    if (!rpcLine || rpcLine.line_ref == null) continue;
+    const key = String(rpcLine.line_ref);
+    pricedCartMap.set(key, rpcLine);
+
+    const entry = cartByKey.get(key);
+    if (!entry) continue;
+
+    if (typeof rpcLine.unit_price === "number" && Number.isFinite(rpcLine.unit_price)) {
+      const oldPrice = entry.displayUnitPrice;
+      const newPrice = rpcLine.unit_price;
+      if (oldPrice === null || oldPrice === undefined) {
+        updateCartLinePrice(key, newPrice);
+      } else if (oldPrice !== newPrice) {
+        const menuItem = getItemById(menu, entry.id);
+        const itemName = rpcLine.item_name || (menuItem ? menuItem.name : "Item");
+        priceNotices.push(
+          formatPriceNoticeText(itemName, entry.optionNames, oldPrice, newPrice)
+        );
+        updateCartLinePrice(key, newPrice);
+      }
+    }
+  }
+}
+
 function computeTotals() {
   lines = getCart()
     .map((entry) => {
       const item = getItemById(menu, entry.id);
-      if (!item) return null;
+      const rpcLine = pricedCartMap.get(entry.key) || null;
+      if (!item && !rpcLine) return null;
+
       const qty = Number(entry.quantity) || 0;
-      const price = item.effectivePrice != null ? item.effectivePrice : item.price;
-      const available = item.effectiveAvailable !== false;
+      const rpcIssues = rpcLine && Array.isArray(rpcLine.issues) ? rpcLine.issues : [];
+      const overrideIssues =
+        serverInvalidLines && serverInvalidLines.has(entry.key)
+          ? serverInvalidLines.get(entry.key)
+          : [];
+      const rawIssues = overrideIssues.length > 0 ? overrideIssues : rpcIssues;
+      const blockingIssues = rawIssues.filter((i) => {
+        const code = typeof i === "string" ? i : i?.code;
+        return code !== "price_changed";
+      });
+
+      const hasRpcPrice =
+        rpcLine && typeof rpcLine.unit_price === "number" && Number.isFinite(rpcLine.unit_price);
+      const fallbackPrice = item
+        ? item.effectivePrice != null
+          ? item.effectivePrice
+          : item.price
+        : entry.displayUnitPrice || 0;
+      const unitPrice = hasRpcPrice ? rpcLine.unit_price : fallbackPrice;
+      const lineTotal =
+        hasRpcPrice &&
+        typeof rpcLine.line_total === "number" &&
+        Number.isFinite(rpcLine.line_total)
+          ? rpcLine.line_total
+          : unitPrice * qty;
+
+      const itemAvailable = item ? item.effectiveAvailable !== false : true;
+      const hasBlockingIssue = blockingIssues.length > 0 || !itemAvailable;
+
       return {
-        id: item.id,
-        name: item.name,
-        price,
-        available,
+        key: entry.key,
+        id: item ? item.id : entry.id,
+        name: (rpcLine && rpcLine.item_name) || (item ? item.name : "Item"),
+        optionIds: Array.isArray(entry.optionIds) ? entry.optionIds : [],
+        optionNames: Array.isArray(entry.optionNames) ? entry.optionNames : [],
+        note: typeof entry.note === "string" ? entry.note : "",
+        displayUnitPrice: entry.displayUnitPrice,
+        price: unitPrice,
+        available: !hasBlockingIssue,
+        blockingIssues,
         quantity: qty,
-        lineTotal: price * qty,
+        lineTotal,
       };
     })
     .filter(Boolean);
@@ -508,6 +664,129 @@ function computeTotals() {
 }
 
 /* ---------- Render ---------- */
+function ensureSummaryAlertPanel() {
+  const summaryEl = document.getElementById("summary");
+  if (!summaryEl) return null;
+  let panel = document.getElementById("summaryAlerts");
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "summaryAlerts";
+    panel.className = "summary-alerts";
+    const listEl = document.getElementById("summaryList");
+    if (listEl && listEl.parentNode === summaryEl) {
+      summaryEl.insertBefore(panel, listEl);
+    } else {
+      summaryEl.appendChild(panel);
+    }
+  }
+  return panel;
+}
+
+function renderSummaryAlerts(branchName) {
+  const panel = ensureSummaryAlertPanel();
+  if (!panel) return;
+  panel.textContent = "";
+
+  if (pricingWarning) {
+    const warn = document.createElement("div");
+    warn.className = "checkout-notice";
+    warn.setAttribute("role", "status");
+    warn.style.marginBottom = "10px";
+    warn.style.fontSize = "0.86rem";
+    warn.textContent = pricingWarning;
+    panel.appendChild(warn);
+  }
+
+  if (priceNotices.length > 0) {
+    const box = document.createElement("div");
+    box.className = "checkout-notice";
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    box.style.marginBottom = "10px";
+    box.style.fontSize = "0.88rem";
+
+    const heading = document.createElement("strong");
+    heading.textContent = "Prices updated:";
+    box.appendChild(heading);
+
+    const ul = document.createElement("ul");
+    ul.style.margin = "6px 0 0";
+    ul.style.paddingLeft = "18px";
+    priceNotices.forEach((msg) => {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    panel.appendChild(box);
+  }
+
+  const issueLines = lines.filter((l) => l.blockingIssues && l.blockingIssues.length > 0);
+  if (issueLines.length > 0) {
+    const box = document.createElement("div");
+    box.className = "form-error";
+    box.setAttribute("role", "alert");
+    box.style.marginBottom = "12px";
+
+    const heading = document.createElement("strong");
+    heading.textContent = "Please update these items before ordering:";
+    box.appendChild(heading);
+
+    issueLines.forEach((line) => {
+      const row = document.createElement("div");
+      row.style.marginTop = "8px";
+      row.style.paddingTop = "8px";
+      row.style.borderTop = "1px solid rgba(0,0,0,0.08)";
+
+      const title = document.createElement("div");
+      title.style.fontWeight = "600";
+      title.textContent = line.name;
+      row.appendChild(title);
+
+      const ul = document.createElement("ul");
+      ul.style.margin = "4px 0 6px";
+      ul.style.paddingLeft = "18px";
+      let hasOptionProblem = false;
+      line.blockingIssues.forEach((issue) => {
+        const code = typeof issue === "string" ? issue : issue?.code;
+        if (isOptionIssueCode(code)) hasOptionProblem = true;
+        const li = document.createElement("li");
+        li.textContent = formatCheckoutIssueMessage(issue, line, branchName);
+        ul.appendChild(li);
+      });
+      row.appendChild(ul);
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "8px";
+      actions.style.flexWrap = "wrap";
+
+      if (hasOptionProblem) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-ghost";
+        editBtn.style.padding = "4px 10px";
+        editBtn.style.fontSize = "0.84rem";
+        editBtn.dataset.editOptionsKey = line.key;
+        editBtn.textContent = "Choose options";
+        actions.appendChild(editBtn);
+      }
+
+      const remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "summary-remove-btn";
+      remBtn.dataset.removeKey = line.key;
+      remBtn.textContent = "Remove";
+      actions.appendChild(remBtn);
+
+      row.appendChild(actions);
+      box.appendChild(row);
+    });
+
+    panel.appendChild(box);
+  }
+}
+
 function renderSummary() {
   const activeBranch =
     window.BranchStore && typeof BranchStore.getActiveBranch === "function"
@@ -515,16 +794,32 @@ function renderSummary() {
       : null;
   const branchName = activeBranch ? String(activeBranch.name || "").trim() : "this branch";
 
+  renderSummaryAlerts(branchName);
+
   document.getElementById("summaryList").innerHTML = lines
     .map(
       (l) => `
-      <li class="summary-item${l.available ? "" : " summary-item--unavailable"}">
+      <li class="summary-item${l.available ? "" : " summary-item--unavailable"}" data-line-key="${escapeHTML(l.key)}">
         <div class="summary-item-main">
           <span class="name">${escapeHTML(l.name)} <span class="qty">× ${Number(l.quantity)}</span></span>
           ${
+            l.optionNames.length > 0
+              ? `<span class="cart-item-options">${escapeHTML(l.optionNames.join(", "))}</span>`
+              : ""
+          }
+          ${
+            l.note
+              ? `<span class="cart-item-note">Note: ${escapeHTML(l.note)}</span>`
+              : ""
+          }
+          ${
             l.available
               ? ""
-              : `<div class="summary-item-unavailable">Not available at ${escapeHTML(branchName)} <button type="button" class="summary-remove-btn" data-remove-item="${Number(l.id)}">Remove</button></div>`
+              : `<div class="summary-item-unavailable">${
+                  l.blockingIssues.length > 0
+                    ? escapeHTML(formatCheckoutIssueMessage(l.blockingIssues[0], l, branchName))
+                    : `Not available at ${escapeHTML(branchName)}`
+                } <button type="button" class="summary-remove-btn" data-remove-key="${escapeHTML(l.key)}">Remove</button></div>`
           }
         </div>
         <span class="total">${formatPrice(l.lineTotal)}</span>
@@ -669,16 +964,63 @@ function renderBranchSuggestion(activeBranch) {
 }
 
 function bindSummaryEvents() {
-  const listEl = document.getElementById("summaryList");
-  if (!listEl) return;
-  listEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-remove-item]");
-    if (!btn) return;
-    setCartQuantity(btn.dataset.removeItem, 0);
+  const summaryEl = document.getElementById("summary");
+  if (!summaryEl) return;
+  summaryEl.addEventListener("click", async (e) => {
+    const editBtn = e.target.closest("[data-edit-options-key]");
+    if (editBtn) {
+      const key = editBtn.dataset.editOptionsKey;
+      const entry = getCart().find((c) => c.key === key);
+      const item = entry ? getItemById(menu, entry.id) : null;
+      const activeBranch =
+        window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+          ? BranchStore.getActiveBranch()
+          : null;
+      if (entry && item && activeBranch && typeof window.openOptionsPicker === "function") {
+        window.openOptionsPicker(item, activeBranch.id, {
+          initial: {
+            optionIds: entry.optionIds,
+            note: entry.note,
+            submitLabel: "Update options",
+            deferSave: true,
+          },
+          onSave: async (saved) => {
+            const prevQty = entry.quantity;
+            removeCartLine(entry.key);
+            addCartLine(entry.id, prevQty, {
+              optionIds: saved.optionIds,
+              optionNames: saved.optionNames,
+              note: saved.note,
+              displayUnitPrice: saved.displayUnitPrice,
+            });
+            serverInvalidLines = null;
+            await refreshCartPricing(activeBranch.id);
+            computeTotals();
+            renderSummary();
+            schedulePromoRevalidation();
+          },
+        });
+      }
+      return;
+    }
+
+    const remBtn = e.target.closest("[data-remove-key], [data-remove-item]");
+    if (!remBtn) return;
+    if (remBtn.dataset.removeKey) {
+      removeCartLine(remBtn.dataset.removeKey);
+    } else {
+      setCartQuantity(remBtn.dataset.removeItem, 0);
+    }
     if (getCartCount() === 0) {
       renderEmptyCheckout();
       return;
     }
+    const activeBranch =
+      window.BranchStore && typeof BranchStore.getActiveBranch === "function"
+        ? BranchStore.getActiveBranch()
+        : null;
+    serverInvalidLines = null;
+    await refreshCartPricing(activeBranch ? activeBranch.id : null);
     computeTotals();
     renderSummary();
     schedulePromoRevalidation();
@@ -1269,8 +1611,16 @@ async function placeOrder() {
     notes: document.getElementById("notes").value.trim(),
     branch_id: activeBranch ? activeBranch.id : undefined,
     turnstile_token: turnstileToken,
-    // Cart contains ids + quantities only; the server re-prices everything.
-    items: lines.map((l) => ({ id: Number(l.id), qty: Number(l.quantity) })),
+    items: lines.map((l) => ({
+      id: Number(l.id),
+      qty: Number(l.quantity),
+      option_ids: Array.isArray(l.optionIds) ? l.optionIds : [],
+      note: l.note || "",
+      expected_unit_price:
+        l.displayUnitPrice !== null && l.displayUnitPrice !== undefined
+          ? l.displayUnitPrice
+          : null,
+    })),
     ...(orderType === "delivery" && deliveryPin
       ? { lat: deliveryPin.lat, lng: deliveryPin.lng }
       : {}),
@@ -1342,6 +1692,63 @@ async function placeOrder() {
     }
 
     if (!res.ok) {
+      if (res.status === 409 && data?.code === "price_changed" && Array.isArray(data.lines)) {
+        priceNotices = [];
+        const cartNow = getCart();
+        data.lines.forEach((changed) => {
+          const entry =
+            cartNow[Number(changed.line_ref)] ||
+            cartNow.find((c) => Number(c.id) === Number(changed.item_id));
+          const oldPrice = changed.expected_unit_price;
+          const newPrice = changed.unit_price;
+          const itemName =
+            changed.item_name ||
+            (entry ? getItemById(menu, entry.id)?.name : "") ||
+            "Item";
+          if (oldPrice !== null && oldPrice !== undefined && oldPrice !== newPrice) {
+            priceNotices.push(
+              formatPriceNoticeText(itemName, entry ? entry.optionNames : [], oldPrice, newPrice)
+            );
+          }
+          if (entry && typeof newPrice === "number" && Number.isFinite(newPrice)) {
+            updateCartLinePrice(entry.key, newPrice);
+            const existingRpc = pricedCartMap.get(entry.key) || {};
+            pricedCartMap.set(entry.key, {
+              ...existingRpc,
+              line_ref: entry.key,
+              item_id: entry.id,
+              item_name: itemName,
+              unit_price: newPrice,
+              line_total: newPrice * entry.quantity,
+            });
+          }
+        });
+        computeTotals();
+        renderSummary();
+        schedulePromoRevalidation();
+        const alertsEl = document.getElementById("summaryAlerts");
+        if (alertsEl) alertsEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
+      if (res.status === 409 && data?.code === "cart_invalid" && Array.isArray(data.lines)) {
+        serverInvalidLines = new Map();
+        const cartNow = getCart();
+        data.lines.forEach((badLine) => {
+          const entry =
+            cartNow[Number(badLine.line_ref)] ||
+            cartNow.find((c) => Number(c.id) === Number(badLine.item_id));
+          if (entry) {
+            serverInvalidLines.set(entry.key, Array.isArray(badLine.issues) ? badLine.issues : []);
+          }
+        });
+        computeTotals();
+        renderSummary();
+        const alertsEl = document.getElementById("summaryAlerts");
+        if (alertsEl) alertsEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
       if (res.status === 400 && data?.code === "promo_invalid" && isPromoEnabled()) {
         clearAppliedPromoState(false);
         setPromoMessage(data.error || "Promo code is not valid.", "error");
