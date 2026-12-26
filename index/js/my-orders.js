@@ -476,12 +476,40 @@
         setFlashMessage(skippedMessage);
       }
 
-      saveCart(
-        keptItems.map((i) => ({
-          id: String(i.menu_item_id),
-          quantity: Number(i.quantity),
-        }))
-      );
+      saveCart([]);
+      keptItems.forEach((i) => {
+        const snapshot =
+          i.options && typeof i.options === "object" && !Array.isArray(i.options)
+            ? i.options
+            : null;
+        const groups = snapshot && Array.isArray(snapshot.groups) ? snapshot.groups : [];
+        const optionIds = [];
+        const optionNames = [];
+
+        groups.forEach((group) => {
+          if (!group || typeof group !== "object") return;
+          const selections = Array.isArray(group.selections) ? group.selections : [];
+          selections.forEach((sel) => {
+            if (!sel || typeof sel !== "object") return;
+            if (sel.option_id != null) {
+              optionIds.push(sel.option_id);
+            }
+            const name = typeof sel.name === "string" ? sel.name.trim() : "";
+            if (name) {
+              optionNames.push(name);
+            }
+          });
+        });
+
+        const note = typeof i.note === "string" ? i.note : "";
+
+        addCartLine(i.menu_item_id, Number(i.quantity), {
+          optionIds,
+          optionNames,
+          note,
+          displayUnitPrice: null,
+        });
+      });
       updateCartBadge();
 
       try {
