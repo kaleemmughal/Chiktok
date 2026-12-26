@@ -856,7 +856,8 @@ function renderSummary() {
   }
 
   document.getElementById("summaryTotal").textContent = formatPrice(total);
-  document.getElementById("placeOrderTotal").textContent = formatPrice(total);
+  const placeOrderTotalEl = document.getElementById("placeOrderTotal");
+  if (placeOrderTotalEl) placeOrderTotalEl.textContent = formatPrice(total);
   renderZoneStatus(activeBranch);
   renderBranchSuggestion(activeBranch);
   updatePlaceOrderButton();
