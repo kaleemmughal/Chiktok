@@ -581,6 +581,33 @@
             <button type="submit" class="btn btn-primary" id="edit-dish-save-btn">Save Changes</button>
           </div>
         </form>
+
+        <details id="edit-dish-options-section" class="opt-editor-section">
+          <summary class="opt-editor-summary">
+            <span class="opt-editor-summary-title">Options &amp; add-ons</span>
+            <span id="edit-dish-options-summary" class="opt-editor-summary-meta">Closed</span>
+          </summary>
+          <div id="edit-dish-options-body" class="opt-editor-body"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Option Group Library -->
+  <div id="option-library-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="option-library-modal-title" hidden>
+    <div class="admin-modal">
+      <div class="admin-modal-head">
+        <div>
+          <h2 id="option-library-modal-title">Option Group Library</h2>
+          <p class="admin-modal-sub">Rename shared groups or delete unused groups.</p>
+        </div>
+        <button type="button" class="admin-modal-close" data-close-modal="option-library-modal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="admin-modal-body">
+        <div id="option-library-error" class="opt-editor-error" role="alert" hidden></div>
+        <div id="option-library-list" class="opt-library-list">
+          <p class="opt-editor-empty">Loading groups…</p>
+        </div>
       </div>
     </div>
   </div>
