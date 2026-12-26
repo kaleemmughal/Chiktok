@@ -3753,6 +3753,17 @@
       renderDishOptionsEditor();
 
       try {
+        // Detach any removed existing groups
+        for (const detachedId of optEditorState.detachedGroupIds) {
+          const { error: detachErr } = await db
+            .from("menu_item_option_groups")
+            .delete()
+            .eq("menu_item_id", itemId)
+            .eq("group_id", detachedId);
+          if (detachErr) throw detachErr;
+        }
+        optEditorState.detachedGroupIds = [];
+
         // Save one group at a time
         for (let gIdx = 0; gIdx < optEditorState.groups.length; gIdx++) {
           const group = optEditorState.groups[gIdx];
@@ -3901,17 +3912,6 @@
             }
           }
         }
-
-        // Detach any removed existing groups
-        for (const detachedId of optEditorState.detachedGroupIds) {
-          const { error: detachErr } = await db
-            .from("menu_item_option_groups")
-            .delete()
-            .eq("menu_item_id", itemId)
-            .eq("group_id", detachedId);
-          if (detachErr) throw detachErr;
-        }
-        optEditorState.detachedGroupIds = [];
 
         showToast("Options saved.", "success");
         optEditorState.saving = false;
