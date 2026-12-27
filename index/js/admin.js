@@ -2178,6 +2178,8 @@
     const menuModeBar = document.getElementById("menu-mode-bar");
     const menuModeMasterBtn = document.getElementById("menu-mode-master-btn");
     const menuModeBranchBtn = document.getElementById("menu-mode-branch-btn");
+    const menuModeOptionsBtn = document.getElementById("menu-mode-options-btn");
+    const optionAvailSoldOutBadge = document.getElementById("option-avail-sold-out-count");
     const menuBranchSelectWrap = document.getElementById("menu-branch-select-wrap");
     const menuBranchSelect = document.getElementById("menu-branch-select");
     const addDishCard = document.getElementById("add-dish-card");
@@ -4129,7 +4131,9 @@
       }
 
       if (currentUserRole === "branch_manager") {
-        menuManagerMode = "branch";
+        if (menuManagerMode !== "options") {
+          menuManagerMode = "branch";
+        }
         menuManagerBranchId = assignedBranchId;
       } else if (!menuManagerBranchId && adminBranches.length > 0) {
         menuManagerBranchId = adminBranches[0].id;
@@ -4152,10 +4156,15 @@
         menuModeBranchBtn.classList.toggle("is-active", menuManagerMode === "branch");
       }
 
+      if (menuModeOptionsBtn) {
+        menuModeOptionsBtn.classList.toggle("is-active", menuManagerMode === "options");
+      }
+      updateOptionAvailSoldOutBadge();
+
       if (menuBranchSelectWrap && menuBranchSelect) {
         const showSelect =
           currentUserRole === "admin" &&
-          menuManagerMode === "branch" &&
+          (menuManagerMode === "branch" || menuManagerMode === "options") &&
           adminBranches.length > 0;
         menuBranchSelectWrap.hidden = !showSelect;
 
@@ -4612,11 +4621,273 @@
       }
     }
 
+    let optionAvailGroups = [];
+    let optionAvailRowsByOption = new Map();
+    let optionAvailLoadedBranchId = null;
+
+    function updateOptionAvailSoldOutBadge() {
+      if (!optionAvailSoldOutBadge) return;
+      if (
+        optionAvailLoadedBranchId == null ||
+        String(optionAvailLoadedBranchId) !== String(menuManagerBranchId)
+      ) {
+        optionAvailSoldOutBadge.textContent = "";
+        optionAvailSoldOutBadge.hidden = true;
+        return;
+      }
+      let soldOutCount = 0;
+      optionAvailGroups.forEach(function (g) {
+        (g.options || []).forEach(function (o) {
+          const row = optionAvailRowsByOption.get(String(o.id));
+          if (row && row.is_available === false) soldOutCount += 1;
+        });
+      });
+      if (soldOutCount > 0) {
+        optionAvailSoldOutBadge.textContent = `${soldOutCount} sold out here`;
+        optionAvailSoldOutBadge.hidden = false;
+      } else {
+        optionAvailSoldOutBadge.textContent = "";
+        optionAvailSoldOutBadge.hidden = true;
+      }
+    }
+
+    async function loadOptionAvailabilityForBranch() {
+      optionAvailGroups = [];
+      optionAvailRowsByOption = new Map();
+      optionAvailLoadedBranchId = null;
+
+      const db = getSupabaseClient();
+      const branchId = menuManagerBranchId != null ? Number(menuManagerBranchId) : null;
+      if (!db || !branchId) {
+        updateOptionAvailSoldOutBadge();
+        return;
+      }
+
+      const [groupsRes, optsRes, availRes] = await Promise.all([
+        db
+          .from("option_groups")
+          .select("id, name")
+          .order("name", { ascending: true }),
+        db
+          .from("options")
+          .select("id, group_id, name, sort_order, is_active")
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true }),
+        db
+          .from("branch_option_availability")
+          .select("id, option_id, is_available")
+          .eq("branch_id", branchId)
+          .is("menu_item_id", null),
+      ]);
+
+      if (groupsRes.error) throw groupsRes.error;
+      if (optsRes.error) throw optsRes.error;
+      if (availRes.error) throw availRes.error;
+
+      const optsByGroup = new Map();
+      (optsRes.data || []).forEach(function (o) {
+        if (o.is_active === false) return;
+        const k = String(o.group_id);
+        if (!optsByGroup.has(k)) optsByGroup.set(k, []);
+        optsByGroup.get(k).push(o);
+      });
+
+      optionAvailGroups = (groupsRes.data || [])
+        .map(function (g) {
+          return {
+            id: g.id,
+            name: String(g.name || ""),
+            options: optsByGroup.get(String(g.id)) || [],
+          };
+        })
+        .filter(function (g) {
+          return g.options.length > 0;
+        });
+
+      (availRes.data || []).forEach(function (row) {
+        optionAvailRowsByOption.set(String(row.option_id), row);
+      });
+      optionAvailLoadedBranchId = branchId;
+      updateOptionAvailSoldOutBadge();
+    }
+
+    function renderOptionAvailabilityManager() {
+      if (!menuManagerContainer) return;
+
+      if (!menuManagerBranchId) {
+        menuManagerContainer.appendChild(
+          makeElement("p", "text-muted", "Select a branch to manage option availability.")
+        );
+        return;
+      }
+
+      if (optionAvailGroups.length === 0) {
+        menuManagerContainer.appendChild(
+          makeElement("p", "text-muted", "No active options found.")
+        );
+        return;
+      }
+
+      const branchId = Number(menuManagerBranchId);
+      const fragment = document.createDocumentFragment();
+
+      optionAvailGroups.forEach(function (group) {
+        const card = document.createElement("section");
+        card.className = "opt-avail-group";
+
+        const head = document.createElement("div");
+        head.className = "opt-avail-group-head";
+        const groupTitle = document.createElement("span");
+        groupTitle.textContent = String(group.name || "");
+        const countMeta = document.createElement("span");
+        countMeta.className = "text-muted";
+        const totalOpts = group.options.length;
+        countMeta.textContent = `${totalOpts} ${totalOpts === 1 ? "option" : "options"}`;
+        head.append(groupTitle, countMeta);
+        card.appendChild(head);
+
+        const list = document.createElement("div");
+        list.className = "opt-avail-list";
+
+        group.options.forEach(function (opt) {
+          const availRow = optionAvailRowsByOption.get(String(opt.id));
+          const isAvail = availRow ? availRow.is_available !== false : true;
+
+          const rowEl = document.createElement("div");
+          rowEl.className = "opt-avail-row" + (isAvail ? "" : " is-sold-out");
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "opt-avail-name";
+          nameSpan.textContent = String(opt.name || "");
+
+          const control = document.createElement("div");
+          control.className = "availability-control";
+
+          const labelSpan = document.createElement("span");
+          labelSpan.className = "availability-label" + (isAvail ? "" : " is-sold-out");
+          labelSpan.textContent = isAvail ? "Available here" : "Sold out here";
+
+          const switchLabel = document.createElement("label");
+          switchLabel.className = "switch";
+          switchLabel.title = "Available here";
+
+          const toggle = document.createElement("input");
+          toggle.type = "checkbox";
+          toggle.className = "availability-toggle";
+          toggle.setAttribute("role", "switch");
+          toggle.setAttribute("aria-label", `Available here for ${String(opt.name || "")}`);
+          toggle.checked = isAvail;
+
+          const track = document.createElement("span");
+          track.className = "switch-track";
+          const thumb = document.createElement("span");
+          thumb.className = "switch-thumb";
+          track.appendChild(thumb);
+          switchLabel.append(toggle, track);
+          control.append(labelSpan, switchLabel);
+
+          toggle.addEventListener("change", async function () {
+            const nextVal = toggle.checked;
+            const db = getSupabaseClient();
+            if (!db) {
+              toggle.checked = !nextVal;
+              showToast("Database client is not available.", "error");
+              return;
+            }
+
+            toggle.disabled = true;
+            try {
+              const { data: existing, error: lookupErr } = await db
+                .from("branch_option_availability")
+                .select("id")
+                .eq("branch_id", branchId)
+                .eq("option_id", opt.id)
+                .is("menu_item_id", null)
+                .maybeSingle();
+
+              if (lookupErr) throw lookupErr;
+
+              let savedId = null;
+              if (existing && existing.id != null) {
+                const { error: updErr } = await db
+                  .from("branch_option_availability")
+                  .update({ is_available: nextVal })
+                  .eq("id", existing.id);
+                if (updErr) throw updErr;
+                savedId = existing.id;
+              } else {
+                const { data: inserted, error: insErr } = await db
+                  .from("branch_option_availability")
+                  .insert({
+                    branch_id: branchId,
+                    option_id: opt.id,
+                    menu_item_id: null,
+                    is_available: nextVal,
+                  })
+                  .select("id")
+                  .single();
+                if (insErr) throw insErr;
+                savedId = inserted ? inserted.id : null;
+              }
+
+              optionAvailRowsByOption.set(String(opt.id), {
+                id: savedId,
+                option_id: opt.id,
+                is_available: nextVal,
+              });
+              rowEl.classList.toggle("is-sold-out", !nextVal);
+              labelSpan.textContent = nextVal ? "Available here" : "Sold out here";
+              labelSpan.classList.toggle("is-sold-out", !nextVal);
+              updateOptionAvailSoldOutBadge();
+              showToast(
+                nextVal
+                  ? "Option marked available here."
+                  : "Option marked sold out here.",
+                "success"
+              );
+            } catch (err) {
+              console.error("Could not update option availability:", err);
+              toggle.checked = !nextVal;
+              const code = String(err && err.code ? err.code : "");
+              const msg = String(err && err.message ? err.message : "").toLowerCase();
+              const isPermission =
+                code === "42501" ||
+                msg.includes("permission") ||
+                msg.includes("row-level security") ||
+                msg.includes("policy");
+              showToast(
+                isPermission
+                  ? "You do not have permission to change option availability for this branch."
+                  : "Could not update option availability right now. Please try again.",
+                "error"
+              );
+            } finally {
+              toggle.disabled = false;
+            }
+          });
+
+          rowEl.append(nameSpan, control);
+          list.appendChild(rowEl);
+        });
+
+        card.appendChild(list);
+        fragment.appendChild(card);
+      });
+
+      menuManagerContainer.appendChild(fragment);
+    }
+
     function renderMenuManager() {
       if (!menuManagerContainer) return;
 
       menuManagerContainer.textContent = "";
       updateMenuModeUI();
+
+      if (menuManagerMode === "options") {
+        renderOptionAvailabilityManager();
+        return;
+      }
 
       if (menuItems.length === 0) {
         menuManagerContainer.appendChild(
@@ -4705,6 +4976,8 @@
 
         if (menuManagerMode === "branch" && menuManagerBranchId) {
           await loadBranchOverridesForMenu();
+        } else if (menuManagerMode === "options" && menuManagerBranchId) {
+          await loadOptionAvailabilityForBranch();
         }
 
         isMenuManagerLoaded = true;
@@ -4757,15 +5030,38 @@
       });
     }
 
+    if (menuModeOptionsBtn) {
+      menuModeOptionsBtn.addEventListener("click", async function () {
+        if (menuManagerMode === "options") return;
+        menuManagerMode = "options";
+        if (currentUserRole === "branch_manager") {
+          menuManagerBranchId = assignedBranchId;
+        } else if (!menuManagerBranchId && adminBranches.length > 0) {
+          menuManagerBranchId = adminBranches[0].id;
+        }
+        try {
+          await loadOptionAvailabilityForBranch();
+          renderMenuManager();
+        } catch (err) {
+          console.error("Could not load option availability:", err);
+          showToast("Could not load option availability right now.", "error");
+        }
+      });
+    }
+
     if (menuBranchSelect) {
       menuBranchSelect.addEventListener("change", async function () {
         if (currentUserRole !== "admin") return;
         menuManagerBranchId = menuBranchSelect.value ? Number(menuBranchSelect.value) : null;
         try {
-          await loadBranchOverridesForMenu();
+          if (menuManagerMode === "options") {
+            await loadOptionAvailabilityForBranch();
+          } else {
+            await loadBranchOverridesForMenu();
+          }
           renderMenuManager();
         } catch (err) {
-          console.error("Could not load branch overrides:", err);
+          console.error("Could not load branch data:", err);
           showToast(err.message || "Could not load branch menu.", "error");
         }
       });
