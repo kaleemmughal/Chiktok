@@ -17,3 +17,15 @@ TURNSTILE_SECRET_KEY and IP_HASH_SALT are set in Cloudflare and the site was red
 - `is_admin()` and `can_manage_branch()` must stay executable by anon. RLS policies call them.
 - `admin_delete_branch()` is callable by signed-in users and checks for admin inside.
 - `api_hits` has RLS enabled with no policy on purpose. Only the server key uses it.
+
+## Menu options and add-ons (Phase 1, live 30 Dec 2026)
+- Tables: option_groups, options, menu_item_option_groups, option_price_overrides, branch_option_availability
+- order_items has new columns: options (JSON snapshot) and note
+- Pricing: price_cart_lines and resolve_item_options (database functions)
+- service_role needs SELECT on all five option tables, or orders fail
+- Picker: js/options-picker.js
+
+Later:
+- Speed up admin, mainly loadBranchOverridesForMenu (queries run one after another)
+- Admin screen for branch add-on prices
+- Fold all SQL files into schema.sql
