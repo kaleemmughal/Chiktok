@@ -645,6 +645,32 @@
           row.appendChild(
             makeElement("span", "order-item-price", formatOrderMoney(unitPrice * quantity))
           );
+
+          const optionLines =
+            typeof window.formatOrderItemOptions === "function"
+              ? window.formatOrderItemOptions(safeItem.options)
+              : [];
+          const itemNote = typeof safeItem.note === "string" ? safeItem.note.trim() : "";
+
+          optionLines.forEach(function (lineText) {
+            const optEl = makeElement("div", "order-item-option", lineText);
+            optEl.style.fontSize = "0.95rem";
+            optEl.style.lineHeight = "1.35";
+            optEl.style.marginTop = "2px";
+            optEl.style.paddingLeft = "1.2rem";
+            row.appendChild(optEl);
+          });
+
+          if (itemNote) {
+            const noteEl = makeElement("div", "order-item-note", "Note: " + itemNote);
+            noteEl.style.fontSize = "0.95rem";
+            noteEl.style.lineHeight = "1.35";
+            noteEl.style.fontStyle = "italic";
+            noteEl.style.marginTop = "2px";
+            noteEl.style.paddingLeft = "1.2rem";
+            row.appendChild(noteEl);
+          }
+
           itemsList.appendChild(row);
         });
       }
@@ -2152,6 +2178,8 @@
     const menuModeBar = document.getElementById("menu-mode-bar");
     const menuModeMasterBtn = document.getElementById("menu-mode-master-btn");
     const menuModeBranchBtn = document.getElementById("menu-mode-branch-btn");
+    const menuModeOptionsBtn = document.getElementById("menu-mode-options-btn");
+    const optionAvailSoldOutBadge = document.getElementById("option-avail-sold-out-count");
     const menuBranchSelectWrap = document.getElementById("menu-branch-select-wrap");
     const menuBranchSelect = document.getElementById("menu-branch-select");
     const addDishCard = document.getElementById("add-dish-card");
@@ -2250,7 +2278,1666 @@
       }
       if (editDishDescInput) editDishDescInput.value = item.description || "";
       if (editDishImageInput) editDishImageInput.value = item.image_url || "";
+      resetDishOptionsEditor(item);
       openAdminModal("edit-dish-modal");
+    }
+
+    /* ---------- Edit Dish: Options & Add-ons Editor ---------- */
+    const editDishOptionsSection = document.getElementById("edit-dish-options-section");
+    const editDishOptionsSummary = document.getElementById("edit-dish-options-summary");
+    const editDishOptionsBody = document.getElementById("edit-dish-options-body");
+    const dishOptionsSummaryCache = new Map();
+    const OPT_MAX_GROUPS = 6;
+    const OPT_MAX_OPTIONS_PER_GROUP = 30;
+    const OPT_MAX_PRICE = 1000000;
+    let optClientSeq = 1;
+
+    const optEditorState = {
+      itemId: null,
+      loaded: false,
+      loading: false,
+      saving: false,
+      hasBranchPriceOverride: false,
+      groups: [],
+      detachedGroupIds: [],
+      allGroups: [],
+      usedByMap: new Map(),
+      saveError: "",
+      loadError: "",
+    };
+
+    let branchSizeDataByItem = new Map();
+
+    const optionLibraryList = document.getElementById("option-library-list");
+    const optionLibraryError = document.getElementById("option-library-error");
+
+    function nextOptClientId() {
+      return "optc-" + optClientSeq++;
+    }
+
+    function formatOptionsSummaryText(groups) {
+      if (!Array.isArray(groups) || groups.length === 0) return "None";
+      const groupCount = groups.length;
+      const optionCount = groups.reduce(
+        (sum, g) => sum + (Array.isArray(g.options) ? g.options.length : 0),
+        0
+      );
+      const gWord = groupCount === 1 ? "group" : "groups";
+      const oWord = optionCount === 1 ? "option" : "options";
+      return `${groupCount} ${gWord}, ${optionCount} ${oWord}`;
+    }
+
+    function updateOptionsSummaryEl() {
+      if (!editDishOptionsSummary) return;
+      if (optEditorState.loading) {
+        editDishOptionsSummary.textContent = "Loading…";
+        return;
+      }
+      if (optEditorState.loaded) {
+        const text = formatOptionsSummaryText(optEditorState.groups);
+        editDishOptionsSummary.textContent = text;
+        if (optEditorState.itemId != null) {
+          dishOptionsSummaryCache.set(String(optEditorState.itemId), text);
+        }
+        return;
+      }
+      const cached =
+        optEditorState.itemId != null
+          ? dishOptionsSummaryCache.get(String(optEditorState.itemId))
+          : null;
+      editDishOptionsSummary.textContent = cached || "Expand to load";
+    }
+
+    function resetDishOptionsEditor(item) {
+      optEditorState.itemId = item ? item.id : null;
+      optEditorState.loaded = false;
+      optEditorState.loading = false;
+      optEditorState.saving = false;
+      optEditorState.hasBranchPriceOverride = false;
+      optEditorState.groups = [];
+      optEditorState.detachedGroupIds = [];
+      optEditorState.saveError = "";
+      optEditorState.loadError = "";
+
+      if (editDishOptionsSection) {
+        editDishOptionsSection.open = false;
+      }
+      if (editDishOptionsBody) {
+        editDishOptionsBody.textContent = "";
+      }
+      updateOptionsSummaryEl();
+    }
+
+    async function loadDishOptionsForEditor(itemId) {
+      const db = getSupabaseClient();
+      if (!db || itemId == null) {
+        optEditorState.loadError = "Database client is not available.";
+        renderDishOptionsEditor();
+        return;
+      }
+
+      optEditorState.loading = true;
+      optEditorState.loadError = "";
+      optEditorState.saveError = "";
+      updateOptionsSummaryEl();
+      renderDishOptionsEditor();
+
+      try {
+        const [attachRes, branchOvRes, allGroupsRes, allAttachRes] = await Promise.all([
+          db
+            .from("menu_item_option_groups")
+            .select("menu_item_id, group_id, sort_order, min_select, max_select, label")
+            .eq("menu_item_id", itemId)
+            .order("sort_order", { ascending: true }),
+          db
+            .from("branch_menu_items")
+            .select("id")
+            .eq("menu_item_id", itemId)
+            .not("price_override", "is", null)
+            .limit(1),
+          db
+            .from("option_groups")
+            .select("id, name, price_mode")
+            .order("name", { ascending: true }),
+          db
+            .from("menu_item_option_groups")
+            .select("group_id, menu_item_id"),
+        ]);
+
+        if (attachRes.error) throw attachRes.error;
+        if (branchOvRes.error) {
+          console.error("Could not check branch price overrides:", branchOvRes.error);
+        }
+
+        if (optEditorState.itemId !== itemId) return;
+
+        optEditorState.allGroups =
+          !allGroupsRes.error && Array.isArray(allGroupsRes.data)
+            ? allGroupsRes.data
+            : [];
+        const usedByMap = new Map();
+        if (!allAttachRes.error && Array.isArray(allAttachRes.data)) {
+          allAttachRes.data.forEach((row) => {
+            const key = String(row.group_id);
+            usedByMap.set(key, (usedByMap.get(key) || 0) + 1);
+          });
+        }
+        optEditorState.usedByMap = usedByMap;
+
+        optEditorState.hasBranchPriceOverride =
+          !branchOvRes.error &&
+          Array.isArray(branchOvRes.data) &&
+          branchOvRes.data.length > 0;
+
+        const attachments = Array.isArray(attachRes.data) ? attachRes.data : [];
+        const groupIds = attachments.map((a) => a.group_id).filter((id) => id != null);
+
+        let groupMap = new Map();
+        let optionsByGroup = new Map();
+        let overrideByOption = new Map();
+
+        if (groupIds.length > 0) {
+          const [groupsRes, optsRes] = await Promise.all([
+            db
+              .from("option_groups")
+              .select("id, name, price_mode")
+              .in("id", groupIds),
+            db
+              .from("options")
+              .select("id, group_id, name, default_price, sort_order, is_active")
+              .in("group_id", groupIds)
+              .order("sort_order", { ascending: true })
+              .order("id", { ascending: true }),
+          ]);
+
+          if (groupsRes.error) throw groupsRes.error;
+          if (optsRes.error) throw optsRes.error;
+
+          (groupsRes.data || []).forEach((g) => {
+            groupMap.set(String(g.id), g);
+          });
+
+          const allOpts = Array.isArray(optsRes.data) ? optsRes.data : [];
+          const optIds = allOpts.map((o) => o.id).filter((id) => id != null);
+
+          allOpts.forEach((o) => {
+            const key = String(o.group_id);
+            if (!optionsByGroup.has(key)) optionsByGroup.set(key, []);
+            optionsByGroup.get(key).push(o);
+          });
+
+          if (optIds.length > 0) {
+            const ovRes = await db
+              .from("option_price_overrides")
+              .select("id, option_id, price")
+              .eq("menu_item_id", itemId)
+              .is("branch_id", null)
+              .in("option_id", optIds);
+
+            if (ovRes.error) throw ovRes.error;
+            (ovRes.data || []).forEach((ov) => {
+              overrideByOption.set(String(ov.option_id), ov);
+            });
+          }
+        }
+
+        if (optEditorState.itemId !== itemId) return;
+
+        optEditorState.groups = attachments
+          .map((att, idx) => {
+            const g = groupMap.get(String(att.group_id));
+            if (!g) return null;
+            const mode = g.price_mode === "replace" ? "replace" : "add";
+            const rawOpts = optionsByGroup.get(String(g.id)) || [];
+            const mappedOpts = rawOpts.map((o, oIdx) => {
+              const ov = overrideByOption.get(String(o.id)) || null;
+              let priceText = "";
+              let itemPriceText = "";
+              if (mode === "replace") {
+                priceText =
+                  ov && ov.price !== null && ov.price !== undefined
+                    ? String(ov.price)
+                    : "";
+              } else {
+                priceText =
+                  o.default_price !== null && o.default_price !== undefined
+                    ? String(o.default_price)
+                    : "";
+                itemPriceText =
+                  ov && ov.price !== null && ov.price !== undefined
+                    ? String(ov.price)
+                    : "";
+              }
+              return {
+                clientId: nextOptClientId(),
+                id: o.id,
+                isNew: false,
+                name: String(o.name || ""),
+                origName: String(o.name || ""),
+                priceText,
+                origDefaultPriceText: mode === "add" ? priceText : "",
+                itemPriceText,
+                default_price: o.default_price,
+                override_id: ov ? ov.id : null,
+                is_active: o.is_active !== false,
+                origActive: o.is_active !== false,
+                sort_order: Number.isInteger(Number(o.sort_order))
+                  ? Number(o.sort_order)
+                  : oIdx,
+              };
+            });
+            return {
+              clientId: nextOptClientId(),
+              group_id: g.id,
+              isNew: false,
+              isNewAttachment: false,
+              usedByCount: optEditorState.usedByMap.get(String(g.id)) || 1,
+              name: String(g.name || ""),
+              origName: String(g.name || ""),
+              label: att.label ? String(att.label) : "",
+              price_mode: mode,
+              min_select: Number.isInteger(Number(att.min_select))
+                ? Number(att.min_select)
+                : mode === "replace"
+                ? 1
+                : 0,
+              max_select: Number.isInteger(Number(att.max_select))
+                ? Number(att.max_select)
+                : 1,
+              sort_order: Number.isInteger(Number(att.sort_order))
+                ? Number(att.sort_order)
+                : idx,
+              showAdvanced: false,
+              options: mappedOpts,
+            };
+          })
+          .filter(Boolean);
+
+        optEditorState.detachedGroupIds = [];
+        optEditorState.loaded = true;
+      } catch (err) {
+        console.error("Could not load item options:", err);
+        optEditorState.loadError =
+          "Could not load options for this item. Please close and try again.";
+      } finally {
+        optEditorState.loading = false;
+        updateOptionsSummaryEl();
+        renderDishOptionsEditor();
+      }
+    }
+
+    async function attachExistingGroup(groupId) {
+      if (optEditorState.groups.length >= OPT_MAX_GROUPS) return;
+      const g = optEditorState.allGroups.find(
+        (row) => String(row.id) === String(groupId)
+      );
+      if (!g) return;
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      const mode = g.price_mode === "replace" ? "replace" : "add";
+      const hasReplace = optEditorState.groups.some(
+        (gr) => gr.price_mode === "replace"
+      );
+      if (mode === "replace" && hasReplace) {
+        optEditorState.saveError =
+          "An item can have at most one Size (replace-mode) group.";
+        renderDishOptionsEditor();
+        return;
+      }
+
+      try {
+        const { data: optsData, error: optsErr } = await db
+          .from("options")
+          .select("id, group_id, name, default_price, sort_order, is_active")
+          .eq("group_id", g.id)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true });
+        if (optsErr) throw optsErr;
+
+        const existingOpts = Array.isArray(optsData) ? optsData : [];
+        const optIds = existingOpts.map((o) => o.id).filter((id) => id != null);
+        const ovMap = new Map();
+        if (optIds.length > 0 && optEditorState.itemId != null) {
+          const { data: ovData, error: ovErr } = await db
+            .from("option_price_overrides")
+            .select("id, option_id, price")
+            .eq("menu_item_id", optEditorState.itemId)
+            .is("branch_id", null)
+            .in("option_id", optIds);
+          if (ovErr) throw ovErr;
+          (ovData || []).forEach((ov) => ovMap.set(String(ov.option_id), ov));
+        }
+
+        const currentCount = optEditorState.usedByMap.get(String(g.id)) || 0;
+        optEditorState.detachedGroupIds = optEditorState.detachedGroupIds.filter(
+          (id) => String(id) !== String(g.id)
+        );
+        optEditorState.groups.push({
+          clientId: nextOptClientId(),
+          group_id: g.id,
+          isNew: false,
+          isNewAttachment: true,
+          usedByCount: currentCount + 1,
+          name: String(g.name || ""),
+          origName: String(g.name || ""),
+          label: "",
+          price_mode: mode,
+          min_select: mode === "replace" ? 1 : 0,
+          max_select: 1,
+          sort_order: optEditorState.groups.length,
+          showAdvanced: false,
+          options: existingOpts.map((o, oIdx) => {
+            const ov = ovMap.get(String(o.id)) || null;
+            const defaultStr =
+              o.default_price !== null && o.default_price !== undefined
+                ? String(o.default_price)
+                : "";
+            const ovStr =
+              ov && ov.price !== null && ov.price !== undefined
+                ? String(ov.price)
+                : "";
+            return {
+              clientId: nextOptClientId(),
+              id: o.id,
+              isNew: false,
+              name: String(o.name || ""),
+              origName: String(o.name || ""),
+              priceText: mode === "replace" ? ovStr : defaultStr,
+              origDefaultPriceText: mode === "add" ? defaultStr : "",
+              itemPriceText: mode === "add" ? ovStr : "",
+              default_price: o.default_price,
+              override_id: ov ? ov.id : null,
+              is_active: o.is_active !== false,
+              origActive: o.is_active !== false,
+              sort_order: Number.isInteger(Number(o.sort_order))
+                ? Number(o.sort_order)
+                : oIdx,
+            };
+          }),
+        });
+        optEditorState.saveError = "";
+        updateOptionsSummaryEl();
+        renderDishOptionsEditor();
+      } catch (err) {
+        console.error("Could not attach existing group:", err);
+        optEditorState.saveError =
+          "Could not attach that group right now. Please try again.";
+        renderDishOptionsEditor();
+      }
+    }
+
+    async function lookupItemOverrideId(db, optionId, itemId, branchId) {
+      let query = db
+        .from("option_price_overrides")
+        .select("id")
+        .eq("option_id", optionId)
+        .eq("menu_item_id", itemId);
+      if (branchId == null) {
+        query = query.is("branch_id", null);
+      } else {
+        query = query.eq("branch_id", Number(branchId));
+      }
+      const { data, error } = await query.maybeSingle();
+      if (error) throw error;
+      return data ? data.id : null;
+    }
+
+    async function saveOptionPriceOverride(db, optionId, itemId, branchId, priceVal) {
+      const existingId = await lookupItemOverrideId(db, optionId, itemId, branchId);
+      if (priceVal === null || priceVal === undefined) {
+        if (existingId != null) {
+          const { error: delErr } = await db
+            .from("option_price_overrides")
+            .delete()
+            .eq("id", existingId);
+          if (delErr) throw delErr;
+        }
+        return null;
+      }
+      if (existingId != null) {
+        const { error: updErr } = await db
+          .from("option_price_overrides")
+          .update({ price: priceVal })
+          .eq("id", existingId);
+        if (updErr) throw updErr;
+        return existingId;
+      }
+      const { data: created, error: insErr } = await db
+        .from("option_price_overrides")
+        .insert({
+          option_id: optionId,
+          menu_item_id: itemId,
+          branch_id: branchId == null ? null : Number(branchId),
+          price: priceVal,
+        })
+        .select("id")
+        .single();
+      if (insErr) throw insErr;
+      return created ? created.id : null;
+    }
+
+    function openOptionLibraryModal() {
+      if (optionLibraryError) {
+        optionLibraryError.textContent = "";
+        optionLibraryError.hidden = true;
+      }
+      openAdminModal("option-library-modal");
+      loadOptionLibrary();
+    }
+
+    async function loadOptionLibrary() {
+      if (!optionLibraryList) return;
+      const db = getSupabaseClient();
+      if (!db) return;
+
+      optionLibraryList.textContent = "";
+      optionLibraryList.appendChild(
+        makeElement("p", "opt-editor-empty", "Loading groups…")
+      );
+
+      try {
+        const [groupsRes, attachRes] = await Promise.all([
+          db
+            .from("option_groups")
+            .select("id, name, price_mode")
+            .order("name", { ascending: true }),
+          db.from("menu_item_option_groups").select("group_id"),
+        ]);
+        if (groupsRes.error) throw groupsRes.error;
+        if (attachRes.error) throw attachRes.error;
+
+        const usedBy = new Map();
+        (attachRes.data || []).forEach((row) => {
+          const k = String(row.group_id);
+          usedBy.set(k, (usedBy.get(k) || 0) + 1);
+        });
+
+        optEditorState.allGroups = Array.isArray(groupsRes.data)
+          ? groupsRes.data
+          : [];
+        optEditorState.usedByMap = usedBy;
+
+        renderOptionLibrary(optEditorState.allGroups, usedBy);
+      } catch (err) {
+        console.error("Could not load option group library:", err);
+        optionLibraryList.textContent = "";
+        if (optionLibraryError) {
+          optionLibraryError.textContent =
+            "Could not load option groups right now.";
+          optionLibraryError.hidden = false;
+        }
+      }
+    }
+
+    function renderOptionLibrary(groups, usedBy) {
+      if (!optionLibraryList) return;
+      optionLibraryList.textContent = "";
+      if (!groups || groups.length === 0) {
+        optionLibraryList.appendChild(
+          makeElement("p", "opt-editor-empty", "No option groups created yet.")
+        );
+        return;
+      }
+
+      groups.forEach((g) => {
+        const count = usedBy.get(String(g.id)) || 0;
+        const row = document.createElement("div");
+        row.className = "opt-library-row";
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.maxLength = 60;
+        nameInput.value = String(g.name || "");
+        nameInput.setAttribute("aria-label", "Group name");
+
+        const modeBadge = makeElement(
+          "span",
+          "opt-editor-group-badge" +
+            (g.price_mode === "replace" ? " opt-editor-group-badge--replace" : ""),
+          g.price_mode === "replace" ? "Replace" : "Add"
+        );
+
+        const meta = makeElement(
+          "span",
+          "opt-library-meta",
+          `Used by ${count} ${count === 1 ? "item" : "items"}`
+        );
+
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "btn btn-ghost btn-sm";
+        renameBtn.textContent = "Rename";
+        renameBtn.addEventListener("click", async () => {
+          const nextName = nameInput.value.trim();
+          if (nextName.length < 1 || nextName.length > 60) {
+            if (optionLibraryError) {
+              optionLibraryError.textContent =
+                "Group name must be 1 to 60 characters.";
+              optionLibraryError.hidden = false;
+            }
+            return;
+          }
+          if (count > 1) {
+            const ok = window.confirm(
+              `Used by ${count} items; this changes all of them. Rename to "${nextName}"?`
+            );
+            if (!ok) return;
+          }
+          const db = getSupabaseClient();
+          if (!db) return;
+          renameBtn.disabled = true;
+          try {
+            const { error } = await db
+              .from("option_groups")
+              .update({ name: nextName })
+              .eq("id", g.id);
+            if (error) throw error;
+            g.name = nextName;
+            showToast("Group renamed.", "success");
+            if (optEditorState.loaded && optEditorState.itemId != null) {
+              loadDishOptionsForEditor(optEditorState.itemId);
+            }
+          } catch (err) {
+            console.error("Could not rename group:", err);
+            if (optionLibraryError) {
+              optionLibraryError.textContent =
+                "Could not rename group right now.";
+              optionLibraryError.hidden = false;
+            }
+          } finally {
+            renameBtn.disabled = false;
+          }
+        });
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "btn btn-ghost btn-sm";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.disabled = count > 0;
+        deleteBtn.title =
+          count > 0
+            ? "Detach from all items before deleting."
+            : "Delete unused group";
+        deleteBtn.addEventListener("click", async () => {
+          if (count > 0) return;
+          if (!window.confirm(`Delete unused group "${g.name}"?`)) return;
+          const db = getSupabaseClient();
+          if (!db) return;
+          deleteBtn.disabled = true;
+          try {
+            const { error } = await db
+              .from("option_groups")
+              .delete()
+              .eq("id", g.id);
+            if (error) throw error;
+            showToast("Group deleted.", "success");
+            await loadOptionLibrary();
+            if (optEditorState.loaded) renderDishOptionsEditor();
+          } catch (err) {
+            console.error("Could not delete group:", err);
+            if (optionLibraryError) {
+              optionLibraryError.textContent =
+                "Could not delete group right now.";
+              optionLibraryError.hidden = false;
+            }
+            deleteBtn.disabled = false;
+          }
+        });
+
+        row.append(nameInput, modeBadge, meta, renameBtn, deleteBtn);
+        optionLibraryList.appendChild(row);
+      });
+    }
+
+    function addPresetGroup(preset) {
+      if (optEditorState.groups.length >= OPT_MAX_GROUPS) return;
+      let group;
+      if (preset === "size") {
+        group = {
+          clientId: nextOptClientId(),
+          group_id: null,
+          isNew: true,
+          name: "Size",
+          origName: "",
+          label: "",
+          price_mode: "replace",
+          min_select: 1,
+          max_select: 1,
+          sort_order: optEditorState.groups.length,
+          showAdvanced: false,
+          options: [
+            {
+              clientId: nextOptClientId(),
+              id: null,
+              isNew: true,
+              name: "",
+              priceText: "",
+              default_price: null,
+              override_id: null,
+              is_active: true,
+              sort_order: 0,
+            },
+          ],
+        };
+      } else if (preset === "extras") {
+        group = {
+          clientId: nextOptClientId(),
+          group_id: null,
+          isNew: true,
+          name: "Extras",
+          origName: "",
+          label: "",
+          price_mode: "add",
+          min_select: 0,
+          max_select: 5,
+          sort_order: optEditorState.groups.length,
+          showAdvanced: false,
+          options: [
+            {
+              clientId: nextOptClientId(),
+              id: null,
+              isNew: true,
+              name: "",
+              priceText: "",
+              default_price: null,
+              override_id: null,
+              is_active: true,
+              sort_order: 0,
+            },
+          ],
+        };
+      } else if (preset === "choose_one") {
+        group = {
+          clientId: nextOptClientId(),
+          group_id: null,
+          isNew: true,
+          name: "",
+          origName: "",
+          label: "Choose one",
+          price_mode: "add",
+          min_select: 1,
+          max_select: 1,
+          sort_order: optEditorState.groups.length,
+          showAdvanced: false,
+          options: [
+            {
+              clientId: nextOptClientId(),
+              id: null,
+              isNew: true,
+              name: "",
+              priceText: "",
+              default_price: null,
+              override_id: null,
+              is_active: true,
+              sort_order: 0,
+            },
+          ],
+        };
+      } else {
+        group = {
+          clientId: nextOptClientId(),
+          group_id: null,
+          isNew: true,
+          name: "",
+          origName: "",
+          label: "",
+          price_mode: "add",
+          min_select: 0,
+          max_select: 1,
+          sort_order: optEditorState.groups.length,
+          showAdvanced: true,
+          options: [
+            {
+              clientId: nextOptClientId(),
+              id: null,
+              isNew: true,
+              name: "",
+              priceText: "",
+              default_price: null,
+              override_id: null,
+              is_active: true,
+              sort_order: 0,
+            },
+          ],
+        };
+      }
+      optEditorState.groups.push(group);
+      optEditorState.saveError = "";
+      updateOptionsSummaryEl();
+      renderDishOptionsEditor();
+    }
+
+    function parseWholePrice(raw) {
+      const trimmed = String(raw ?? "").trim();
+      if (trimmed === "") return { empty: true, valid: false, value: null };
+      if (!/^\d+$/.test(trimmed)) return { empty: false, valid: false, value: null };
+      const num = Number(trimmed);
+      if (!Number.isInteger(num)) return { empty: false, valid: false, value: null };
+      return { empty: false, valid: true, value: num };
+    }
+
+    function validateDishOptionsState() {
+      const globalErrors = [];
+      const groupErrors = new Map();
+      const optionErrors = new Map();
+
+      if (optEditorState.groups.length > OPT_MAX_GROUPS) {
+        globalErrors.push(`At most ${OPT_MAX_GROUPS} groups are allowed per item.`);
+      }
+
+      const replaceCount = optEditorState.groups.filter(
+        (g) => g.price_mode === "replace"
+      ).length;
+      if (replaceCount > 1) {
+        globalErrors.push("An item can have at most one Size (replace-mode) group.");
+      }
+
+      optEditorState.groups.forEach((group) => {
+        const gErrs = [];
+        const gName = String(group.name || "").trim();
+        const gLabel = String(group.label || "").trim();
+        const mode = group.price_mode === "replace" ? "replace" : "add";
+        const minSel = Number(group.min_select);
+        const maxSel = Number(group.max_select);
+
+        if (gName.length < 1 || gName.length > 60) {
+          gErrs.push("Group name must be 1 to 60 characters.");
+        }
+        if (gLabel.length > 60) {
+          gErrs.push("Shown label must be 60 characters or fewer.");
+        }
+        if (
+          !Number.isInteger(minSel) ||
+          minSel < 0 ||
+          !Number.isInteger(maxSel) ||
+          maxSel < 1
+        ) {
+          gErrs.push("Min must be 0 or more, and max must be 1 or more.");
+        } else if (minSel > maxSel) {
+          gErrs.push("Min cannot be above max.");
+        }
+        if (mode === "replace" && (minSel !== 1 || maxSel !== 1)) {
+          gErrs.push("Size (replace-mode) groups must have min 1 and max 1.");
+        }
+
+        const opts = Array.isArray(group.options) ? group.options : [];
+        if (opts.length > OPT_MAX_OPTIONS_PER_GROUP) {
+          gErrs.push(
+            `At most ${OPT_MAX_OPTIONS_PER_GROUP} options are allowed per group.`
+          );
+        }
+
+        const activeCount = opts.filter((o) => o.is_active !== false).length;
+        if (Number.isInteger(minSel) && minSel >= 1 && activeCount < 1) {
+          gErrs.push("A required group needs at least one active option.");
+        }
+
+        opts.forEach((opt) => {
+          const oErrs = [];
+          const oName = String(opt.name || "").trim();
+          if (oName.length < 1 || oName.length > 60) {
+            oErrs.push("Option name must be 1 to 60 characters.");
+          }
+          const parsed = parseWholePrice(opt.priceText);
+          if (parsed.empty) {
+            oErrs.push(
+              mode === "replace"
+                ? "Replace options need a price of at least 1."
+                : "Add options need a price of 0 or more."
+            );
+          } else if (!parsed.valid) {
+            oErrs.push("Price must be a whole number.");
+          } else if (mode === "replace" && (parsed.value < 1 || parsed.value > OPT_MAX_PRICE)) {
+            oErrs.push("Replace options need a price of at least 1.");
+          } else if (mode === "add" && (parsed.value < 0 || parsed.value > OPT_MAX_PRICE)) {
+            oErrs.push("Add options need a price of 0 or more.");
+          }
+          if (mode === "add" && String(opt.itemPriceText ?? "").trim() !== "") {
+            const itemParsed = parseWholePrice(opt.itemPriceText);
+            if (
+              !itemParsed.valid ||
+              itemParsed.value < 0 ||
+              itemParsed.value > OPT_MAX_PRICE
+            ) {
+              oErrs.push("This item price must be a whole number of 0 or more.");
+            }
+          }
+          if (oErrs.length > 0) {
+            optionErrors.set(opt.clientId, oErrs);
+          }
+        });
+
+        if (gErrs.length > 0) {
+          groupErrors.set(group.clientId, gErrs);
+        }
+      });
+
+      const valid =
+        globalErrors.length === 0 &&
+        groupErrors.size === 0 &&
+        optionErrors.size === 0;
+
+      return { valid, globalErrors, groupErrors, optionErrors };
+    }
+
+    function updateOptionsValidationUI() {
+      if (!editDishOptionsBody) return;
+      const result = validateDishOptionsState();
+
+      const saveBtn = editDishOptionsBody.querySelector("[data-opt-save]");
+      if (saveBtn) {
+        saveBtn.disabled = !result.valid || optEditorState.saving;
+      }
+
+      const globalErrBox = editDishOptionsBody.querySelector("[data-opt-global-errors]");
+      if (globalErrBox) {
+        globalErrBox.textContent = result.globalErrors.join(" ");
+        globalErrBox.hidden = result.globalErrors.length === 0;
+      }
+
+      const branchWarn = editDishOptionsBody.querySelector("[data-opt-branch-warning]");
+      if (branchWarn) {
+        const hasReplace = optEditorState.groups.some(
+          (g) => g.price_mode === "replace"
+        );
+        branchWarn.hidden = !(optEditorState.hasBranchPriceOverride && hasReplace);
+      }
+
+      optEditorState.groups.forEach((group) => {
+        const gEl = editDishOptionsBody.querySelector(
+          `[data-opt-group-id="${group.clientId}"]`
+        );
+        if (gEl) {
+          const gErrEl = gEl.querySelector("[data-opt-group-error]");
+          if (gErrEl) {
+            const errs = result.groupErrors.get(group.clientId) || [];
+            gErrEl.textContent = errs.join(" ");
+            gErrEl.hidden = errs.length === 0;
+          }
+        }
+        group.options.forEach((opt) => {
+          const oEl = editDishOptionsBody.querySelector(
+            `[data-opt-row-id="${opt.clientId}"]`
+          );
+          if (!oEl) return;
+          const missingEl = oEl.querySelector("[data-opt-missing-price]");
+          if (missingEl) {
+            missingEl.hidden = String(opt.priceText ?? "").trim() !== "";
+          }
+          const oErrEl = oEl.querySelector("[data-opt-row-error]");
+          if (oErrEl) {
+            const errs = result.optionErrors.get(opt.clientId) || [];
+            oErrEl.textContent = errs.join(" ");
+            oErrEl.hidden = errs.length === 0;
+          }
+        });
+      });
+    }
+
+    function renderDishOptionsEditor() {
+      if (!editDishOptionsBody) return;
+      editDishOptionsBody.textContent = "";
+
+      if (optEditorState.loading) {
+        editDishOptionsBody.appendChild(
+          makeElement("p", "opt-editor-empty", "Loading options…")
+        );
+        return;
+      }
+
+      if (optEditorState.loadError) {
+        const errDiv = makeElement("div", "opt-editor-error", optEditorState.loadError);
+        errDiv.setAttribute("role", "alert");
+        editDishOptionsBody.appendChild(errDiv);
+        return;
+      }
+
+      if (!optEditorState.loaded) {
+        return;
+      }
+
+      const branchWarn = makeElement(
+        "div",
+        "opt-editor-warning",
+        "Branch price overrides on this item no longer apply; set size prices per branch instead."
+      );
+      branchWarn.setAttribute("data-opt-branch-warning", "");
+      branchWarn.hidden = !(
+        optEditorState.hasBranchPriceOverride &&
+        optEditorState.groups.some((g) => g.price_mode === "replace")
+      );
+      editDishOptionsBody.appendChild(branchWarn);
+
+      if (optEditorState.saveError) {
+        const saveErr = makeElement("div", "opt-editor-error", optEditorState.saveError);
+        saveErr.setAttribute("role", "alert");
+        editDishOptionsBody.appendChild(saveErr);
+      }
+
+      const globalErrBox = makeElement("div", "opt-editor-error", "");
+      globalErrBox.setAttribute("data-opt-global-errors", "");
+      globalErrBox.hidden = true;
+      editDishOptionsBody.appendChild(globalErrBox);
+
+      // Add group chooser
+      const chooser = document.createElement("div");
+      chooser.className = "opt-editor-chooser";
+      const chooserLabel = makeElement("span", "opt-editor-chooser-label", "Add group:");
+      chooser.appendChild(chooserLabel);
+
+      const hasReplace = optEditorState.groups.some(
+        (g) => g.price_mode === "replace"
+      );
+      const atMaxGroups = optEditorState.groups.length >= OPT_MAX_GROUPS;
+
+      [
+        { id: "size", label: "Size", disabled: atMaxGroups || hasReplace },
+        { id: "extras", label: "Extras", disabled: atMaxGroups },
+        { id: "choose_one", label: "Choose one", disabled: atMaxGroups },
+        { id: "custom", label: "Custom", disabled: atMaxGroups },
+      ].forEach((preset) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-ghost btn-sm";
+        btn.textContent = "+ " + preset.label;
+        btn.disabled = preset.disabled || optEditorState.saving;
+        btn.addEventListener("click", () => addPresetGroup(preset.id));
+        chooser.appendChild(btn);
+      });
+
+      const libBtn = document.createElement("button");
+      libBtn.type = "button";
+      libBtn.className = "btn btn-ghost btn-sm";
+      libBtn.style.marginLeft = "auto";
+      libBtn.textContent = "Group Library";
+      libBtn.disabled = optEditorState.saving;
+      libBtn.addEventListener("click", openOptionLibraryModal);
+      chooser.appendChild(libBtn);
+      editDishOptionsBody.appendChild(chooser);
+
+      // Use existing group picker
+      const attachedIds = new Set(
+        optEditorState.groups
+          .filter((g) => g.group_id != null)
+          .map((g) => String(g.group_id))
+      );
+      const reusableGroups = optEditorState.allGroups.filter(
+        (g) => !attachedIds.has(String(g.id))
+      );
+      if (reusableGroups.length > 0) {
+        const reuseRow = document.createElement("div");
+        reuseRow.className = "opt-editor-reuse-row";
+
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Use existing group");
+        const placeholderOpt = document.createElement("option");
+        placeholderOpt.value = "";
+        placeholderOpt.textContent = "Use existing group…";
+        select.appendChild(placeholderOpt);
+
+        reusableGroups.forEach((g) => {
+          const count = optEditorState.usedByMap.get(String(g.id)) || 0;
+          const opt = document.createElement("option");
+          opt.value = String(g.id);
+          opt.textContent = `${String(g.name || "")} (${g.price_mode === "replace" ? "Replace" : "Add"} · used by ${count} ${count === 1 ? "item" : "items"})`;
+          select.appendChild(opt);
+        });
+
+        const attachBtn = document.createElement("button");
+        attachBtn.type = "button";
+        attachBtn.className = "btn btn-ghost btn-sm";
+        attachBtn.textContent = "Attach";
+        attachBtn.disabled = true;
+        select.addEventListener("change", () => {
+          attachBtn.disabled =
+            !select.value || atMaxGroups || optEditorState.saving;
+        });
+        attachBtn.addEventListener("click", () => {
+          if (!select.value) return;
+          attachExistingGroup(select.value);
+        });
+
+        reuseRow.append(select, attachBtn);
+        editDishOptionsBody.appendChild(reuseRow);
+      }
+
+      // Groups list
+      if (optEditorState.groups.length === 0) {
+        editDishOptionsBody.appendChild(
+          makeElement(
+            "p",
+            "opt-editor-empty",
+            "No option groups attached to this item yet."
+          )
+        );
+      } else {
+        optEditorState.groups.forEach((group, gIdx) => {
+          const groupEl = document.createElement("div");
+          groupEl.className = "opt-editor-group";
+          groupEl.setAttribute("data-opt-group-id", group.clientId);
+
+          const head = document.createElement("div");
+          head.className = "opt-editor-group-head";
+
+          const badgeWrap = document.createElement("div");
+          badgeWrap.style.display = "flex";
+          badgeWrap.style.alignItems = "center";
+          badgeWrap.style.gap = "8px";
+
+          const modeBadge = makeElement(
+            "span",
+            "opt-editor-group-badge" +
+              (group.price_mode === "replace" ? " opt-editor-group-badge--replace" : ""),
+            group.price_mode === "replace" ? "Replace price" : "Add price"
+          );
+          const titleSpan = makeElement(
+            "strong",
+            "",
+            group.name.trim() || "Untitled group"
+          );
+          badgeWrap.append(modeBadge, titleSpan);
+
+          const removeGroupBtn = document.createElement("button");
+          removeGroupBtn.type = "button";
+          removeGroupBtn.className = "btn btn-ghost btn-sm";
+          removeGroupBtn.textContent = group.isNew ? "Remove" : "Detach";
+          removeGroupBtn.disabled = optEditorState.saving;
+          removeGroupBtn.addEventListener("click", () => {
+            if (!group.isNew && !group.isNewAttachment && group.group_id != null) {
+              const ok = window.confirm(
+                `Detach "${group.name.trim() || "this group"}" from this item? Its item-specific prices will stop applying.`
+              );
+              if (!ok) return;
+              optEditorState.detachedGroupIds.push(group.group_id);
+            }
+            optEditorState.groups.splice(gIdx, 1);
+            updateOptionsSummaryEl();
+            renderDishOptionsEditor();
+          });
+
+          head.append(badgeWrap, removeGroupBtn);
+          groupEl.appendChild(head);
+
+          if (!group.isNew && group.usedByCount > 1) {
+            const sharedNotice = makeElement(
+              "div",
+              "opt-editor-shared-notice",
+              `Used by ${group.usedByCount} items; this changes all of them.`
+            );
+            groupEl.appendChild(sharedNotice);
+          }
+
+          // Group name & label
+          const fields = document.createElement("div");
+          fields.className = "opt-editor-group-fields";
+
+          const nameField = document.createElement("div");
+          nameField.className = "field";
+          const nameLbl = document.createElement("label");
+          nameLbl.textContent = "Group name";
+          const nameInput = document.createElement("input");
+          nameInput.type = "text";
+          nameInput.maxLength = 60;
+          nameInput.value = group.name;
+          nameInput.placeholder = "e.g. Size, Extras";
+          nameInput.disabled = optEditorState.saving;
+          nameInput.addEventListener("input", () => {
+            group.name = nameInput.value;
+            titleSpan.textContent = group.name.trim() || "Untitled group";
+            updateOptionsValidationUI();
+          });
+          nameField.append(nameLbl, nameInput);
+
+          const labelField = document.createElement("div");
+          labelField.className = "field";
+          const shownLbl = document.createElement("label");
+          shownLbl.textContent = "Shown label (optional)";
+          const labelInput = document.createElement("input");
+          labelInput.type = "text";
+          labelInput.maxLength = 60;
+          labelInput.value = group.label;
+          labelInput.placeholder = "Shown instead of group name";
+          labelInput.disabled = optEditorState.saving;
+          labelInput.addEventListener("input", () => {
+            group.label = labelInput.value;
+            updateOptionsValidationUI();
+          });
+          labelField.append(shownLbl, labelInput);
+
+          fields.append(nameField, labelField);
+          groupEl.appendChild(fields);
+
+          // Advanced toggle
+          const advToggle = document.createElement("button");
+          advToggle.type = "button";
+          advToggle.className = "opt-editor-advanced-toggle";
+          advToggle.textContent = group.showAdvanced ? "Hide Advanced" : "Advanced";
+          const advWrap = document.createElement("div");
+          advWrap.className = "opt-editor-advanced";
+          advWrap.hidden = !group.showAdvanced;
+
+          advToggle.addEventListener("click", () => {
+            group.showAdvanced = !group.showAdvanced;
+            advWrap.hidden = !group.showAdvanced;
+            advToggle.textContent = group.showAdvanced ? "Hide Advanced" : "Advanced";
+          });
+
+          const modeField = document.createElement("div");
+          modeField.className = "field";
+          const modeLbl = document.createElement("label");
+          modeLbl.textContent = "Price mode";
+          const modeSelect = document.createElement("select");
+          const optAdd = document.createElement("option");
+          optAdd.value = "add";
+          optAdd.textContent = "Add";
+          const optRep = document.createElement("option");
+          optRep.value = "replace";
+          optRep.textContent = "Replace";
+          modeSelect.append(optAdd, optRep);
+          modeSelect.value = group.price_mode;
+          modeSelect.disabled = !group.isNew || optEditorState.saving;
+
+          const minField = document.createElement("div");
+          minField.className = "field";
+          const minLbl = document.createElement("label");
+          minLbl.textContent = "Min select";
+          const minInput = document.createElement("input");
+          minInput.type = "number";
+          minInput.min = "0";
+          minInput.step = "1";
+          minInput.value = String(group.min_select);
+          minInput.disabled = group.price_mode === "replace" || optEditorState.saving;
+          minInput.addEventListener("input", () => {
+            group.min_select = minInput.value === "" ? NaN : Number(minInput.value);
+            updateOptionsValidationUI();
+          });
+          minField.append(minLbl, minInput);
+
+          const maxField = document.createElement("div");
+          maxField.className = "field";
+          const maxLbl = document.createElement("label");
+          maxLbl.textContent = "Max select";
+          const maxInput = document.createElement("input");
+          maxInput.type = "number";
+          maxInput.min = "1";
+          maxInput.step = "1";
+          maxInput.value = String(group.max_select);
+          maxInput.disabled = group.price_mode === "replace" || optEditorState.saving;
+          maxInput.addEventListener("input", () => {
+            group.max_select = maxInput.value === "" ? NaN : Number(maxInput.value);
+            updateOptionsValidationUI();
+          });
+          maxField.append(maxLbl, maxInput);
+
+          modeSelect.addEventListener("change", () => {
+            group.price_mode = modeSelect.value === "replace" ? "replace" : "add";
+            if (group.price_mode === "replace") {
+              group.min_select = 1;
+              group.max_select = 1;
+            }
+            renderDishOptionsEditor();
+          });
+
+          modeField.append(modeLbl, modeSelect);
+          advWrap.append(modeField, minField, maxField);
+          groupEl.append(advToggle, advWrap);
+
+          const groupErr = makeElement("div", "opt-editor-field-error", "");
+          groupErr.setAttribute("data-opt-group-error", "");
+          groupErr.hidden = true;
+          groupEl.appendChild(groupErr);
+
+          // Options list
+          const optsList = document.createElement("div");
+          optsList.className = "opt-editor-options-list";
+
+          group.options.forEach((opt, oIdx) => {
+            const row = document.createElement("div");
+            row.className =
+              "opt-editor-option-row" + (opt.is_active ? "" : " is-inactive");
+            row.setAttribute("data-opt-row-id", opt.clientId);
+
+            const oNameInput = document.createElement("input");
+            oNameInput.type = "text";
+            oNameInput.maxLength = 60;
+            oNameInput.placeholder =
+              group.price_mode === "replace" ? "Size name" : "Option name";
+            oNameInput.value = opt.name;
+            oNameInput.disabled = optEditorState.saving;
+            oNameInput.setAttribute("aria-label", "Option name");
+            oNameInput.addEventListener("input", () => {
+              opt.name = oNameInput.value;
+              updateOptionsValidationUI();
+            });
+
+            const oPriceInput = document.createElement("input");
+            oPriceInput.type = "number";
+            oPriceInput.min = group.price_mode === "replace" ? "1" : "0";
+            oPriceInput.step = "1";
+            oPriceInput.inputMode = "numeric";
+            oPriceInput.placeholder =
+              group.price_mode === "replace" ? "Item price" : "Add price";
+            oPriceInput.value = opt.priceText;
+            oPriceInput.disabled = optEditorState.saving;
+            oPriceInput.setAttribute("aria-label", "Option price");
+            oPriceInput.addEventListener("input", () => {
+              opt.priceText = oPriceInput.value;
+              updateOptionsValidationUI();
+            });
+
+            const activeLabel = document.createElement("label");
+            activeLabel.className = "opt-editor-active-label";
+            const activeCb = document.createElement("input");
+            activeCb.type = "checkbox";
+            activeCb.checked = opt.is_active !== false;
+            activeCb.disabled = optEditorState.saving;
+            activeCb.addEventListener("change", () => {
+              opt.is_active = activeCb.checked;
+              row.classList.toggle("is-inactive", !opt.is_active);
+              updateOptionsValidationUI();
+            });
+            const activeText = document.createElement("span");
+            activeText.textContent = "Active";
+            activeLabel.append(activeCb, activeText);
+
+            const btns = document.createElement("div");
+            btns.className = "opt-editor-row-btns";
+
+            const upBtn = document.createElement("button");
+            upBtn.type = "button";
+            upBtn.className = "opt-editor-icon-btn";
+            upBtn.title = "Move up";
+            upBtn.setAttribute("aria-label", "Move option up");
+            upBtn.textContent = "↑";
+            upBtn.disabled = oIdx === 0 || optEditorState.saving;
+            upBtn.addEventListener("click", () => {
+              const tmp = group.options[oIdx - 1];
+              group.options[oIdx - 1] = group.options[oIdx];
+              group.options[oIdx] = tmp;
+              renderDishOptionsEditor();
+            });
+
+            const downBtn = document.createElement("button");
+            downBtn.type = "button";
+            downBtn.className = "opt-editor-icon-btn";
+            downBtn.title = "Move down";
+            downBtn.setAttribute("aria-label", "Move option down");
+            downBtn.textContent = "↓";
+            downBtn.disabled =
+              oIdx === group.options.length - 1 || optEditorState.saving;
+            downBtn.addEventListener("click", () => {
+              const tmp = group.options[oIdx + 1];
+              group.options[oIdx + 1] = group.options[oIdx];
+              group.options[oIdx] = tmp;
+              renderDishOptionsEditor();
+            });
+
+            const remBtn = document.createElement("button");
+            remBtn.type = "button";
+            remBtn.className = "opt-editor-icon-btn";
+            remBtn.title = opt.isNew ? "Remove option" : "Deactivate option";
+            remBtn.setAttribute(
+              "aria-label",
+              opt.isNew ? "Remove option" : "Deactivate option"
+            );
+            remBtn.textContent = "✕";
+            remBtn.disabled = optEditorState.saving || (!opt.isNew && !opt.is_active);
+            remBtn.addEventListener("click", () => {
+              if (opt.isNew) {
+                group.options.splice(oIdx, 1);
+                updateOptionsSummaryEl();
+                renderDishOptionsEditor();
+              } else {
+                // Deactivate saved options instead of deleting them
+                opt.is_active = false;
+                renderDishOptionsEditor();
+              }
+            });
+
+            btns.append(upBtn, downBtn, remBtn);
+
+            const meta = document.createElement("div");
+            meta.className = "opt-editor-option-meta";
+            const missingBadge = makeElement(
+              "span",
+              "opt-editor-missing-price",
+              "Missing price"
+            );
+            missingBadge.setAttribute("data-opt-missing-price", "");
+            missingBadge.hidden = String(opt.priceText ?? "").trim() !== "";
+            const rowErr = makeElement("span", "opt-editor-field-error", "");
+            rowErr.setAttribute("data-opt-row-error", "");
+            rowErr.hidden = true;
+            meta.append(missingBadge, rowErr);
+
+            if (group.price_mode === "add" && !group.isNew) {
+              const ovWrap = document.createElement("div");
+              ovWrap.className = "opt-editor-item-override";
+              const defLabel = document.createElement("span");
+              const defVal = String(opt.priceText ?? "").trim();
+              defLabel.textContent =
+                defVal !== ""
+                  ? `Default: ${formatOrderMoney(Number(defVal))}`
+                  : "Default: none";
+              const thisItemLbl = document.createElement("label");
+              thisItemLbl.textContent = "This item:";
+              const itemPriceInput = document.createElement("input");
+              itemPriceInput.type = "number";
+              itemPriceInput.min = "0";
+              itemPriceInput.step = "1";
+              itemPriceInput.inputMode = "numeric";
+              itemPriceInput.placeholder = defVal !== "" ? defVal : "Default";
+              itemPriceInput.value = opt.itemPriceText || "";
+              itemPriceInput.disabled = optEditorState.saving;
+              itemPriceInput.addEventListener("input", () => {
+                opt.itemPriceText = itemPriceInput.value;
+                updateOptionsValidationUI();
+              });
+              const resetBtn = document.createElement("button");
+              resetBtn.type = "button";
+              resetBtn.className = "opt-editor-reset-btn";
+              resetBtn.textContent = "Reset to default";
+              resetBtn.disabled = optEditorState.saving;
+              resetBtn.addEventListener("click", () => {
+                opt.itemPriceText = "";
+                itemPriceInput.value = "";
+                updateOptionsValidationUI();
+              });
+              ovWrap.append(defLabel, thisItemLbl, itemPriceInput, resetBtn);
+              meta.appendChild(ovWrap);
+            }
+
+            row.append(oNameInput, oPriceInput, activeLabel, btns, meta);
+            optsList.appendChild(row);
+          });
+
+          groupEl.appendChild(optsList);
+
+          const addOptBtn = document.createElement("button");
+          addOptBtn.type = "button";
+          addOptBtn.className = "btn btn-ghost btn-sm";
+          addOptBtn.style.alignSelf = "flex-start";
+          addOptBtn.textContent = "+ Add option";
+          addOptBtn.disabled =
+            group.options.length >= OPT_MAX_OPTIONS_PER_GROUP || optEditorState.saving;
+          addOptBtn.addEventListener("click", () => {
+            group.options.push({
+              clientId: nextOptClientId(),
+              id: null,
+              isNew: true,
+              name: "",
+              priceText: "",
+              default_price: null,
+              override_id: null,
+              is_active: true,
+              sort_order: group.options.length,
+            });
+            updateOptionsSummaryEl();
+            renderDishOptionsEditor();
+          });
+          groupEl.appendChild(addOptBtn);
+
+          editDishOptionsBody.appendChild(groupEl);
+        });
+      }
+
+      // Save bar
+      const actions = document.createElement("div");
+      actions.className = "opt-editor-actions";
+
+      const helperText = makeElement(
+        "span",
+        "text-muted",
+        "Saved per group. Options are deactivated instead of deleted."
+      );
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-primary btn-sm";
+      saveBtn.setAttribute("data-opt-save", "");
+      saveBtn.textContent = optEditorState.saving ? "Saving options…" : "Save Options";
+      saveBtn.addEventListener("click", saveDishOptions);
+
+      actions.append(helperText, saveBtn);
+      editDishOptionsBody.appendChild(actions);
+
+      updateOptionsValidationUI();
+    }
+
+    async function saveDishOptions() {
+      const validation = validateDishOptionsState();
+      if (!validation.valid || optEditorState.saving || optEditorState.itemId == null) {
+        updateOptionsValidationUI();
+        return;
+      }
+
+      const db = getSupabaseClient();
+      if (!db) {
+        optEditorState.saveError =
+          "Could not save options right now. Please try again.";
+        renderDishOptionsEditor();
+        return;
+      }
+
+      const itemId = optEditorState.itemId;
+
+      // Confirm if editing any shared group's name, options, or default prices
+      const sharedEdited = optEditorState.groups.filter((group) => {
+        if (group.isNew || !(group.usedByCount > 1)) return false;
+        const nameChanged = String(group.name || "").trim() !== group.origName;
+        const optsChanged = group.options.some((opt) => {
+          if (opt.isNew) return true;
+          if (String(opt.name || "").trim() !== opt.origName) return true;
+          if ((opt.is_active !== false) !== opt.origActive) return true;
+          if (
+            group.price_mode === "add" &&
+            String(opt.priceText ?? "").trim() !== opt.origDefaultPriceText
+          ) {
+            return true;
+          }
+          return false;
+        });
+        return nameChanged || optsChanged;
+      });
+      if (sharedEdited.length > 0) {
+        const names = sharedEdited
+          .map((g) => `"${g.name.trim()}" (used by ${g.usedByCount} items)`)
+          .join(", ");
+        const ok = window.confirm(
+          `You are changing shared group(s): ${names}. This changes all items using them. Continue?`
+        );
+        if (!ok) return;
+      }
+
+      optEditorState.saving = true;
+      optEditorState.saveError = "";
+      renderDishOptionsEditor();
+
+      try {
+        // Detach any removed existing groups
+        for (const detachedId of optEditorState.detachedGroupIds) {
+          const { error: detachErr } = await db
+            .from("menu_item_option_groups")
+            .delete()
+            .eq("menu_item_id", itemId)
+            .eq("group_id", detachedId);
+          if (detachErr) throw detachErr;
+        }
+        optEditorState.detachedGroupIds = [];
+
+        // Save one group at a time
+        for (let gIdx = 0; gIdx < optEditorState.groups.length; gIdx++) {
+          const group = optEditorState.groups[gIdx];
+          const gName = String(group.name || "").trim();
+          const gLabel = String(group.label || "").trim() || null;
+          const mode = group.price_mode === "replace" ? "replace" : "add";
+          const minSel = mode === "replace" ? 1 : Number(group.min_select);
+          const maxSel = mode === "replace" ? 1 : Number(group.max_select);
+
+          if (group.isNew || group.group_id == null) {
+            const { data: createdGroup, error: createGroupErr } = await db
+              .from("option_groups")
+              .insert({ name: gName, price_mode: mode })
+              .select("id")
+              .single();
+            if (createGroupErr) throw createGroupErr;
+
+            group.group_id = createdGroup.id;
+            group.isNew = false;
+            group.origName = gName;
+
+            const { error: attachErr } = await db
+              .from("menu_item_option_groups")
+              .insert({
+                menu_item_id: itemId,
+                group_id: group.group_id,
+                sort_order: gIdx,
+                min_select: minSel,
+                max_select: maxSel,
+                label: gLabel,
+              });
+            if (attachErr) throw attachErr;
+          } else {
+            if (gName !== group.origName) {
+              const { error: updGroupErr } = await db
+                .from("option_groups")
+                .update({ name: gName })
+                .eq("id", group.group_id);
+              if (updGroupErr) throw updGroupErr;
+              group.origName = gName;
+            }
+
+            if (group.isNewAttachment) {
+              const { error: attInsErr } = await db
+                .from("menu_item_option_groups")
+                .insert({
+                  menu_item_id: itemId,
+                  group_id: group.group_id,
+                  sort_order: gIdx,
+                  min_select: minSel,
+                  max_select: maxSel,
+                  label: gLabel,
+                });
+              if (attInsErr) throw attInsErr;
+              group.isNewAttachment = false;
+            } else {
+              const { error: updAttachErr } = await db
+                .from("menu_item_option_groups")
+                .update({
+                  sort_order: gIdx,
+                  min_select: minSel,
+                  max_select: maxSel,
+                  label: gLabel,
+                })
+                .eq("menu_item_id", itemId)
+                .eq("group_id", group.group_id);
+              if (updAttachErr) throw updAttachErr;
+            }
+          }
+
+          for (let oIdx = 0; oIdx < group.options.length; oIdx++) {
+            const opt = group.options[oIdx];
+            const oName = String(opt.name || "").trim();
+            const parsedPrice = parseWholePrice(opt.priceText);
+            const priceVal = parsedPrice.value;
+            const isActive = opt.is_active !== false;
+
+            if (opt.isNew || opt.id == null) {
+              const defaultPrice = mode === "add" ? priceVal : null;
+              const { data: createdOpt, error: createOptErr } = await db
+                .from("options")
+                .insert({
+                  group_id: group.group_id,
+                  name: oName,
+                  default_price: defaultPrice,
+                  sort_order: oIdx,
+                  is_active: isActive,
+                })
+                .select("id")
+                .single();
+              if (createOptErr) throw createOptErr;
+
+              opt.id = createdOpt.id;
+              opt.isNew = false;
+              opt.default_price = defaultPrice;
+
+              if (mode === "replace") {
+                opt.override_id = await saveOptionPriceOverride(
+                  db,
+                  opt.id,
+                  itemId,
+                  null,
+                  priceVal
+                );
+              }
+            } else {
+              const updatePayload = {
+                name: oName,
+                sort_order: oIdx,
+                is_active: isActive,
+              };
+              if (mode === "add") {
+                updatePayload.default_price = priceVal;
+              }
+              const { error: updOptErr } = await db
+                .from("options")
+                .update(updatePayload)
+                .eq("id", opt.id);
+              if (updOptErr) throw updOptErr;
+
+              if (mode === "replace") {
+                opt.override_id = await saveOptionPriceOverride(
+                  db,
+                  opt.id,
+                  itemId,
+                  null,
+                  priceVal
+                );
+              } else {
+                const rawItemPrice = String(opt.itemPriceText ?? "").trim();
+                const parsedItem = parseWholePrice(rawItemPrice);
+                const nextOverridePrice =
+                  rawItemPrice === "" ||
+                  !parsedItem.valid ||
+                  parsedItem.value === priceVal
+                    ? null
+                    : parsedItem.value;
+                opt.override_id = await saveOptionPriceOverride(
+                  db,
+                  opt.id,
+                  itemId,
+                  null,
+                  nextOverridePrice
+                );
+              }
+            }
+          }
+        }
+
+        showToast("Options saved.", "success");
+        optEditorState.saving = false;
+        await loadDishOptionsForEditor(itemId);
+      } catch (err) {
+        console.error("Could not save item options:", err);
+        optEditorState.saveError =
+          "Could not save options right now. Please try again.";
+        optEditorState.saving = false;
+        renderDishOptionsEditor();
+      }
+    }
+
+    if (editDishOptionsSection) {
+      editDishOptionsSection.addEventListener("toggle", () => {
+        if (
+          editDishOptionsSection.open &&
+          !optEditorState.loaded &&
+          !optEditorState.loading &&
+          optEditorState.itemId != null
+        ) {
+          loadDishOptionsForEditor(optEditorState.itemId);
+        }
+      });
     }
 
     if (editDishForm) {
@@ -2444,7 +4131,9 @@
       }
 
       if (currentUserRole === "branch_manager") {
-        menuManagerMode = "branch";
+        if (menuManagerMode !== "options") {
+          menuManagerMode = "branch";
+        }
         menuManagerBranchId = assignedBranchId;
       } else if (!menuManagerBranchId && adminBranches.length > 0) {
         menuManagerBranchId = adminBranches[0].id;
@@ -2467,10 +4156,15 @@
         menuModeBranchBtn.classList.toggle("is-active", menuManagerMode === "branch");
       }
 
+      if (menuModeOptionsBtn) {
+        menuModeOptionsBtn.classList.toggle("is-active", menuManagerMode === "options");
+      }
+      updateOptionAvailSoldOutBadge();
+
       if (menuBranchSelectWrap && menuBranchSelect) {
         const showSelect =
           currentUserRole === "admin" &&
-          menuManagerMode === "branch" &&
+          (menuManagerMode === "branch" || menuManagerMode === "options") &&
           adminBranches.length > 0;
         menuBranchSelectWrap.hidden = !showSelect;
 
@@ -2520,8 +4214,13 @@
         ? "Available"
         : "Unavailable";
 
-      const adminPriceHtml =
+      const sizeGroup =
         currentUserRole === "admin"
+          ? branchSizeDataByItem.get(String(item.id)) || null
+          : null;
+
+      const adminPriceHtml =
+        currentUserRole === "admin" && !sizeGroup
           ? `<div class="branch-price-inline">
                <input type="number" min="0" step="1" inputmode="numeric" data-field="price_override" placeholder="Rs (${escapeHTML(
                  item.price
@@ -2569,6 +4268,100 @@
           </div>
         </div>
       `;
+
+      if (sizeGroup && currentUserRole === "admin") {
+        const metaWrap = card.querySelector(".branch-meta-pills");
+        if (metaWrap) {
+          metaWrap.textContent = "";
+          const noteSpan = document.createElement("span");
+          noteSpan.textContent = "Sized item — set branch prices per size:";
+          metaWrap.appendChild(noteSpan);
+        }
+
+        const infoWrap = card.querySelector(".menu-item-info");
+        if (infoWrap) {
+          const sizesWrap = document.createElement("div");
+          sizesWrap.className = "branch-size-prices";
+
+          sizeGroup.options.forEach((sz) => {
+            const row = document.createElement("div");
+            row.className = "branch-size-price-row";
+
+            const label = document.createElement("span");
+            label.className = "branch-size-price-label";
+            label.textContent = String(sz.name || "");
+
+            const input = document.createElement("input");
+            input.type = "number";
+            input.min = "1";
+            input.step = "1";
+            input.inputMode = "numeric";
+            input.placeholder =
+              sz.itemPrice != null ? String(sz.itemPrice) : "—";
+            input.title =
+              sz.itemPrice != null
+                ? `Item price: ${formatOrderMoney(sz.itemPrice)} (blank = inherit)`
+                : "Branch size price (blank = inherit item price)";
+            input.value =
+              sz.branchPrice != null ? String(sz.branchPrice) : "";
+            input.setAttribute("aria-label", `Branch price for ${sz.name}`);
+
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "btn btn-ghost btn-sm";
+            saveBtn.textContent = "Save";
+            saveBtn.addEventListener("click", async function () {
+              const rawText = input.value.trim();
+              let nextPrice = null;
+              if (rawText !== "") {
+                if (!/^\d+$/.test(rawText)) {
+                  showToast("Size price must be a whole number of 1 or more, or blank.", "error");
+                  input.focus();
+                  return;
+                }
+                const parsed = Number(rawText);
+                if (!Number.isInteger(parsed) || parsed < 1 || parsed > OPT_MAX_PRICE) {
+                  showToast("Size price must be between 1 and 1,000,000, or blank.", "error");
+                  input.focus();
+                  return;
+                }
+                nextPrice = parsed;
+              }
+
+              const db = getSupabaseClient();
+              if (!db || !menuManagerBranchId) {
+                showToast("Database client or branch is not available.", "error");
+                return;
+              }
+
+              saveBtn.disabled = true;
+              saveBtn.textContent = "Saving…";
+              try {
+                await saveOptionPriceOverride(
+                  db,
+                  sz.id,
+                  item.id,
+                  Number(menuManagerBranchId),
+                  nextPrice
+                );
+                sz.branchPrice = nextPrice;
+                showToast("Branch size price saved.", "success");
+              } catch (err) {
+                console.error("Could not save branch size price:", err);
+                showToast("Could not save branch size price.", "error");
+              } finally {
+                saveBtn.disabled = false;
+                saveBtn.textContent = "Save";
+              }
+            });
+
+            row.append(label, input, saveBtn);
+            sizesWrap.appendChild(row);
+          });
+
+          infoWrap.appendChild(sizesWrap);
+        }
+      }
 
       const availabilityToggle = card.querySelector(".availability-toggle");
       const availabilityLabel = card.querySelector(".availability-label");
@@ -2702,6 +4495,7 @@
 
     async function loadBranchOverridesForMenu() {
       branchMenuOverrides = new Map();
+      branchSizeDataByItem = new Map();
       const db = getSupabaseClient();
       if (!db || !menuManagerBranchId) return;
 
@@ -2714,6 +4508,374 @@
       (Array.isArray(data) ? data : []).forEach(function (row) {
         branchMenuOverrides.set(String(row.menu_item_id), row);
       });
+
+      if (currentUserRole !== "admin") return;
+
+      try {
+        const [attRes, grpRes] = await Promise.all([
+          db
+            .from("menu_item_option_groups")
+            .select("menu_item_id, group_id"),
+          db
+            .from("option_groups")
+            .select("id, name, price_mode")
+            .eq("price_mode", "replace"),
+        ]);
+        if (attRes.error || grpRes.error) {
+          console.error(
+            "Could not load replace groups for branch editor:",
+            attRes.error || grpRes.error
+          );
+          return;
+        }
+
+        const replaceGroupMap = new Map();
+        (grpRes.data || []).forEach((g) => replaceGroupMap.set(String(g.id), g));
+        if (replaceGroupMap.size === 0) return;
+
+        const replaceAttachments = (attRes.data || []).filter((a) =>
+          replaceGroupMap.has(String(a.group_id))
+        );
+        if (replaceAttachments.length === 0) return;
+
+        const groupIds = Array.from(
+          new Set(replaceAttachments.map((a) => a.group_id))
+        );
+        const { data: optsData, error: optsErr } = await db
+          .from("options")
+          .select("id, group_id, name, sort_order, is_active")
+          .in("group_id", groupIds)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true });
+        if (optsErr) {
+          console.error("Could not load size options for branch editor:", optsErr);
+          return;
+        }
+
+        const activeOptsByGroup = new Map();
+        const optIds = [];
+        (optsData || []).forEach((o) => {
+          if (o.is_active === false) return;
+          const k = String(o.group_id);
+          if (!activeOptsByGroup.has(k)) activeOptsByGroup.set(k, []);
+          activeOptsByGroup.get(k).push(o);
+          optIds.push(o.id);
+        });
+
+        const itemPriceMap = new Map();
+        const branchPriceMap = new Map();
+        if (optIds.length > 0) {
+          const [itemOvRes, branchOvRes] = await Promise.all([
+            db
+              .from("option_price_overrides")
+              .select("option_id, menu_item_id, price")
+              .is("branch_id", null)
+              .in("option_id", optIds),
+            db
+              .from("option_price_overrides")
+              .select("option_id, menu_item_id, price")
+              .eq("branch_id", Number(menuManagerBranchId))
+              .in("option_id", optIds),
+          ]);
+          if (!itemOvRes.error && Array.isArray(itemOvRes.data)) {
+            itemOvRes.data.forEach((ov) => {
+              itemPriceMap.set(
+                `${ov.menu_item_id}:${ov.option_id}`,
+                ov.price
+              );
+            });
+          }
+          if (!branchOvRes.error && Array.isArray(branchOvRes.data)) {
+            branchOvRes.data.forEach((ov) => {
+              branchPriceMap.set(
+                `${ov.menu_item_id}:${ov.option_id}`,
+                ov.price
+              );
+            });
+          }
+        }
+
+        replaceAttachments.forEach((att) => {
+          const g = replaceGroupMap.get(String(att.group_id));
+          const rawOpts = activeOptsByGroup.get(String(att.group_id)) || [];
+          if (!g || rawOpts.length === 0) return;
+          branchSizeDataByItem.set(String(att.menu_item_id), {
+            group_id: g.id,
+            group_name: g.name,
+            options: rawOpts.map((o) => ({
+              id: o.id,
+              name: o.name,
+              itemPrice:
+                itemPriceMap.has(`${att.menu_item_id}:${o.id}`)
+                  ? itemPriceMap.get(`${att.menu_item_id}:${o.id}`)
+                  : null,
+              branchPrice:
+                branchPriceMap.has(`${att.menu_item_id}:${o.id}`)
+                  ? branchPriceMap.get(`${att.menu_item_id}:${o.id}`)
+                  : null,
+            })),
+          });
+        });
+      } catch (err) {
+        console.error("Could not load branch size prices:", err);
+      }
+    }
+
+    let optionAvailGroups = [];
+    let optionAvailRowsByOption = new Map();
+    let optionAvailLoadedBranchId = null;
+
+    function updateOptionAvailSoldOutBadge() {
+      if (!optionAvailSoldOutBadge) return;
+      if (
+        optionAvailLoadedBranchId == null ||
+        String(optionAvailLoadedBranchId) !== String(menuManagerBranchId)
+      ) {
+        optionAvailSoldOutBadge.textContent = "";
+        optionAvailSoldOutBadge.hidden = true;
+        return;
+      }
+      let soldOutCount = 0;
+      optionAvailGroups.forEach(function (g) {
+        (g.options || []).forEach(function (o) {
+          const row = optionAvailRowsByOption.get(String(o.id));
+          if (row && row.is_available === false) soldOutCount += 1;
+        });
+      });
+      if (soldOutCount > 0) {
+        optionAvailSoldOutBadge.textContent = `${soldOutCount} sold out here`;
+        optionAvailSoldOutBadge.hidden = false;
+      } else {
+        optionAvailSoldOutBadge.textContent = "";
+        optionAvailSoldOutBadge.hidden = true;
+      }
+    }
+
+    async function loadOptionAvailabilityForBranch() {
+      optionAvailGroups = [];
+      optionAvailRowsByOption = new Map();
+      optionAvailLoadedBranchId = null;
+
+      const db = getSupabaseClient();
+      const branchId = menuManagerBranchId != null ? Number(menuManagerBranchId) : null;
+      if (!db || !branchId) {
+        updateOptionAvailSoldOutBadge();
+        return;
+      }
+
+      const [groupsRes, optsRes, availRes] = await Promise.all([
+        db
+          .from("option_groups")
+          .select("id, name")
+          .order("name", { ascending: true }),
+        db
+          .from("options")
+          .select("id, group_id, name, sort_order, is_active")
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true }),
+        db
+          .from("branch_option_availability")
+          .select("id, option_id, is_available")
+          .eq("branch_id", branchId)
+          .is("menu_item_id", null),
+      ]);
+
+      if (groupsRes.error) throw groupsRes.error;
+      if (optsRes.error) throw optsRes.error;
+      if (availRes.error) throw availRes.error;
+
+      const optsByGroup = new Map();
+      (optsRes.data || []).forEach(function (o) {
+        if (o.is_active === false) return;
+        const k = String(o.group_id);
+        if (!optsByGroup.has(k)) optsByGroup.set(k, []);
+        optsByGroup.get(k).push(o);
+      });
+
+      optionAvailGroups = (groupsRes.data || [])
+        .map(function (g) {
+          return {
+            id: g.id,
+            name: String(g.name || ""),
+            options: optsByGroup.get(String(g.id)) || [],
+          };
+        })
+        .filter(function (g) {
+          return g.options.length > 0;
+        });
+
+      (availRes.data || []).forEach(function (row) {
+        optionAvailRowsByOption.set(String(row.option_id), row);
+      });
+      optionAvailLoadedBranchId = branchId;
+      updateOptionAvailSoldOutBadge();
+    }
+
+    function renderOptionAvailabilityManager() {
+      if (!menuManagerContainer) return;
+
+      if (!menuManagerBranchId) {
+        menuManagerContainer.appendChild(
+          makeElement("p", "text-muted", "Select a branch to manage option availability.")
+        );
+        return;
+      }
+
+      if (optionAvailGroups.length === 0) {
+        menuManagerContainer.appendChild(
+          makeElement("p", "text-muted", "No active options found.")
+        );
+        return;
+      }
+
+      const branchId = Number(menuManagerBranchId);
+      const fragment = document.createDocumentFragment();
+
+      optionAvailGroups.forEach(function (group) {
+        const card = document.createElement("section");
+        card.className = "opt-avail-group";
+
+        const head = document.createElement("div");
+        head.className = "opt-avail-group-head";
+        const groupTitle = document.createElement("span");
+        groupTitle.textContent = String(group.name || "");
+        const countMeta = document.createElement("span");
+        countMeta.className = "text-muted";
+        const totalOpts = group.options.length;
+        countMeta.textContent = `${totalOpts} ${totalOpts === 1 ? "option" : "options"}`;
+        head.append(groupTitle, countMeta);
+        card.appendChild(head);
+
+        const list = document.createElement("div");
+        list.className = "opt-avail-list";
+
+        group.options.forEach(function (opt) {
+          const availRow = optionAvailRowsByOption.get(String(opt.id));
+          const isAvail = availRow ? availRow.is_available !== false : true;
+
+          const rowEl = document.createElement("div");
+          rowEl.className = "opt-avail-row" + (isAvail ? "" : " is-sold-out");
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "opt-avail-name";
+          nameSpan.textContent = String(opt.name || "");
+
+          const control = document.createElement("div");
+          control.className = "availability-control";
+
+          const labelSpan = document.createElement("span");
+          labelSpan.className = "availability-label" + (isAvail ? "" : " is-sold-out");
+          labelSpan.textContent = isAvail ? "Available here" : "Sold out here";
+
+          const switchLabel = document.createElement("label");
+          switchLabel.className = "switch";
+          switchLabel.title = "Available here";
+
+          const toggle = document.createElement("input");
+          toggle.type = "checkbox";
+          toggle.className = "availability-toggle";
+          toggle.setAttribute("role", "switch");
+          toggle.setAttribute("aria-label", `Available here for ${String(opt.name || "")}`);
+          toggle.checked = isAvail;
+
+          const track = document.createElement("span");
+          track.className = "switch-track";
+          const thumb = document.createElement("span");
+          thumb.className = "switch-thumb";
+          track.appendChild(thumb);
+          switchLabel.append(toggle, track);
+          control.append(labelSpan, switchLabel);
+
+          toggle.addEventListener("change", async function () {
+            const nextVal = toggle.checked;
+            const db = getSupabaseClient();
+            if (!db) {
+              toggle.checked = !nextVal;
+              showToast("Database client is not available.", "error");
+              return;
+            }
+
+            toggle.disabled = true;
+            try {
+              const { data: existing, error: lookupErr } = await db
+                .from("branch_option_availability")
+                .select("id")
+                .eq("branch_id", branchId)
+                .eq("option_id", opt.id)
+                .is("menu_item_id", null)
+                .maybeSingle();
+
+              if (lookupErr) throw lookupErr;
+
+              let savedId = null;
+              if (existing && existing.id != null) {
+                const { error: updErr } = await db
+                  .from("branch_option_availability")
+                  .update({ is_available: nextVal })
+                  .eq("id", existing.id);
+                if (updErr) throw updErr;
+                savedId = existing.id;
+              } else {
+                const { data: inserted, error: insErr } = await db
+                  .from("branch_option_availability")
+                  .insert({
+                    branch_id: branchId,
+                    option_id: opt.id,
+                    menu_item_id: null,
+                    is_available: nextVal,
+                  })
+                  .select("id")
+                  .single();
+                if (insErr) throw insErr;
+                savedId = inserted ? inserted.id : null;
+              }
+
+              optionAvailRowsByOption.set(String(opt.id), {
+                id: savedId,
+                option_id: opt.id,
+                is_available: nextVal,
+              });
+              rowEl.classList.toggle("is-sold-out", !nextVal);
+              labelSpan.textContent = nextVal ? "Available here" : "Sold out here";
+              labelSpan.classList.toggle("is-sold-out", !nextVal);
+              updateOptionAvailSoldOutBadge();
+              showToast(
+                nextVal
+                  ? "Option marked available here."
+                  : "Option marked sold out here.",
+                "success"
+              );
+            } catch (err) {
+              console.error("Could not update option availability:", err);
+              toggle.checked = !nextVal;
+              const code = String(err && err.code ? err.code : "");
+              const msg = String(err && err.message ? err.message : "").toLowerCase();
+              const isPermission =
+                code === "42501" ||
+                msg.includes("permission") ||
+                msg.includes("row-level security") ||
+                msg.includes("policy");
+              showToast(
+                isPermission
+                  ? "You do not have permission to change option availability for this branch."
+                  : "Could not update option availability right now. Please try again.",
+                "error"
+              );
+            } finally {
+              toggle.disabled = false;
+            }
+          });
+
+          rowEl.append(nameSpan, control);
+          list.appendChild(rowEl);
+        });
+
+        card.appendChild(list);
+        fragment.appendChild(card);
+      });
+
+      menuManagerContainer.appendChild(fragment);
     }
 
     function renderMenuManager() {
@@ -2721,6 +4883,11 @@
 
       menuManagerContainer.textContent = "";
       updateMenuModeUI();
+
+      if (menuManagerMode === "options") {
+        renderOptionAvailabilityManager();
+        return;
+      }
 
       if (menuItems.length === 0) {
         menuManagerContainer.appendChild(
@@ -2809,6 +4976,8 @@
 
         if (menuManagerMode === "branch" && menuManagerBranchId) {
           await loadBranchOverridesForMenu();
+        } else if (menuManagerMode === "options" && menuManagerBranchId) {
+          await loadOptionAvailabilityForBranch();
         }
 
         isMenuManagerLoaded = true;
@@ -2861,15 +5030,38 @@
       });
     }
 
+    if (menuModeOptionsBtn) {
+      menuModeOptionsBtn.addEventListener("click", async function () {
+        if (menuManagerMode === "options") return;
+        menuManagerMode = "options";
+        if (currentUserRole === "branch_manager") {
+          menuManagerBranchId = assignedBranchId;
+        } else if (!menuManagerBranchId && adminBranches.length > 0) {
+          menuManagerBranchId = adminBranches[0].id;
+        }
+        try {
+          await loadOptionAvailabilityForBranch();
+          renderMenuManager();
+        } catch (err) {
+          console.error("Could not load option availability:", err);
+          showToast("Could not load option availability right now.", "error");
+        }
+      });
+    }
+
     if (menuBranchSelect) {
       menuBranchSelect.addEventListener("change", async function () {
         if (currentUserRole !== "admin") return;
         menuManagerBranchId = menuBranchSelect.value ? Number(menuBranchSelect.value) : null;
         try {
-          await loadBranchOverridesForMenu();
+          if (menuManagerMode === "options") {
+            await loadOptionAvailabilityForBranch();
+          } else {
+            await loadBranchOverridesForMenu();
+          }
           renderMenuManager();
         } catch (err) {
-          console.error("Could not load branch overrides:", err);
+          console.error("Could not load branch data:", err);
           showToast(err.message || "Could not load branch menu.", "error");
         }
       });

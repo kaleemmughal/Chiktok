@@ -133,7 +133,7 @@
       const { data, error } = await supabaseClient
         .from("orders")
         .select(
-          "id, order_number, tracking_token, status, order_type, subtotal, delivery_fee, discount, total, created_at, branch_id, branches(id, name, city), order_items(menu_item_id, name, quantity, unit_price)"
+          "id, order_number, tracking_token, status, order_type, subtotal, delivery_fee, discount, total, created_at, branch_id, branches(id, name, city), order_items(menu_item_id, name, quantity, unit_price, options, note)"
         )
         .eq("user_id", currentUser.id)
         .order("created_at", { ascending: false })
@@ -329,6 +329,33 @@
         li.appendChild(note);
       }
 
+      const optionLines =
+        typeof formatOrderItemOptions === "function"
+          ? formatOrderItemOptions(item.options)
+          : [];
+      const itemNote = typeof item.note === "string" ? item.note.trim() : "";
+
+      optionLines.forEach((lineText) => {
+        const optEl = document.createElement("div");
+        optEl.className = "myo-item-option";
+        optEl.style.fontSize = "0.9rem";
+        optEl.style.lineHeight = "1.35";
+        optEl.style.marginTop = "2px";
+        optEl.textContent = lineText;
+        li.appendChild(optEl);
+      });
+
+      if (itemNote) {
+        const noteEl = document.createElement("div");
+        noteEl.className = "myo-item-note";
+        noteEl.style.fontSize = "0.9rem";
+        noteEl.style.lineHeight = "1.35";
+        noteEl.style.fontStyle = "italic";
+        noteEl.style.marginTop = "2px";
+        noteEl.textContent = "Note: " + itemNote;
+        li.appendChild(noteEl);
+      }
+
       itemsList.appendChild(li);
     });
     card.appendChild(itemsList);
@@ -449,12 +476,40 @@
         setFlashMessage(skippedMessage);
       }
 
-      saveCart(
-        keptItems.map((i) => ({
-          id: String(i.menu_item_id),
-          quantity: Number(i.quantity),
-        }))
-      );
+      saveCart([]);
+      keptItems.forEach((i) => {
+        const snapshot =
+          i.options && typeof i.options === "object" && !Array.isArray(i.options)
+            ? i.options
+            : null;
+        const groups = snapshot && Array.isArray(snapshot.groups) ? snapshot.groups : [];
+        const optionIds = [];
+        const optionNames = [];
+
+        groups.forEach((group) => {
+          if (!group || typeof group !== "object") return;
+          const selections = Array.isArray(group.selections) ? group.selections : [];
+          selections.forEach((sel) => {
+            if (!sel || typeof sel !== "object") return;
+            if (sel.option_id != null) {
+              optionIds.push(sel.option_id);
+            }
+            const name = typeof sel.name === "string" ? sel.name.trim() : "";
+            if (name) {
+              optionNames.push(name);
+            }
+          });
+        });
+
+        const note = typeof i.note === "string" ? i.note : "";
+
+        addCartLine(i.menu_item_id, Number(i.quantity), {
+          optionIds,
+          optionNames,
+          note,
+          displayUnitPrice: null,
+        });
+      });
       updateCartBadge();
 
       try {
