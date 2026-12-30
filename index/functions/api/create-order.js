@@ -1,7 +1,6 @@
 // File: functions/api/create-order.js (Day 10 — Validate & Price)
 const PK_PHONE_REGEX = /^(?:03\d{2}-?\d{7}|\+923\d{9})$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SHADOW_MODE = true;
 
 function normalizeLineNote(raw) {
   return raw
@@ -501,59 +500,7 @@ export async function onRequestPost(context) {
     );
   }
 
-  // 6 & 7. Price & validate cart lines via price_cart_lines RPC (with legacy shadow pricing)
-  async function legacyPlainPrice(items, resolvedBranch) {
-    const uniqueIds = Array.from(new Set(items.map(item => item.item_id)));
-    if (uniqueIds.length === 0) return new Map();
-
-    const inFilter = `(${uniqueIds.join(",")})`;
-    const dbRes = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/menu_items?id=in.${inFilter}&select=id,name,price,is_available`,
-      {
-        headers: {
-          apikey: env.SUPABASE_SECRET_KEY,
-          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
-        }
-      }
-    );
-
-    if (!dbRes.ok) {
-      throw new Error("Database lookup failed.");
-    }
-    const dbItems = await dbRes.json();
-    const dbMap = new Map(dbItems.map(item => [item.id, item]));
-
-    const branchMenuRes = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/branch_menu_items?branch_id=eq.${resolvedBranch.id}&menu_item_id=in.${inFilter}&select=menu_item_id,is_available,price_override`,
-      {
-        headers: {
-          apikey: env.SUPABASE_SECRET_KEY,
-          Authorization: `Bearer ${env.SUPABASE_SECRET_KEY}`
-        }
-      }
-    );
-
-    if (!branchMenuRes.ok) {
-      console.error("Branch menu lookup failed:", await branchMenuRes.text());
-      throw new Error("Database lookup failed.");
-    }
-    const branchMenuItems = await branchMenuRes.json();
-    const branchMenuMap = new Map(
-      (Array.isArray(branchMenuItems) ? branchMenuItems : []).map(row => [row.menu_item_id, row])
-    );
-
-    const priceMap = new Map();
-    for (const id of uniqueIds) {
-      const dbItem = dbMap.get(id);
-      if (!dbItem) continue;
-      const override = branchMenuMap.get(id);
-      const unitPrice =
-        override && override.price_override != null ? override.price_override : dbItem.price;
-      priceMap.set(id, unitPrice);
-    }
-    return priceMap;
-  }
-
+  // 6 & 7. Price & validate cart lines via price_cart_lines RPC
   let priceRes;
   try {
     priceRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/price_cart_lines`, {
@@ -688,19 +635,6 @@ export async function onRequestPost(context) {
     );
   }
 
-  let legacyPriceMap = null;
-  if (SHADOW_MODE) {
-    const plainLines = mergedLines.filter(line => line.option_ids.length === 0);
-    if (plainLines.length > 0) {
-      try {
-        legacyPriceMap = await legacyPlainPrice(plainLines, branch);
-      } catch (err) {
-        console.error("Legacy shadow pricing failed:", err?.message || err);
-        return Response.json({ error: "Database lookup failed." }, { status: 500 });
-      }
-    }
-  }
-
   const verifiedItems = [];
   for (let i = 0; i < rpcLines.length; i++) {
     const rpcLine = rpcLines[i];
@@ -710,28 +644,17 @@ export async function onRequestPost(context) {
       : mergedLines[i];
     const hasOptions = mergedLine ? mergedLine.option_ids.length > 0 : false;
 
-    let unitPrice = rpcLine.unit_price;
-    if (SHADOW_MODE && !hasOptions && legacyPriceMap && legacyPriceMap.has(rpcLine.item_id)) {
-      const legacyUnitPrice = legacyPriceMap.get(rpcLine.item_id);
-      if (legacyUnitPrice !== rpcLine.unit_price) {
-        console.error("PRICE_SHADOW_MISMATCH", rpcLine.item_id, legacyUnitPrice, rpcLine.unit_price);
-      }
-      unitPrice = legacyUnitPrice;
-    }
-
     verifiedItems.push({
       menu_item_id: rpcLine.item_id,
       name: rpcLine.item_name,
-      unit_price: unitPrice,
+      unit_price: rpcLine.unit_price,
       quantity: rpcLine.quantity,
       options: hasOptions && rpcLine.snapshot != null ? rpcLine.snapshot : {},
       note: mergedLine && mergedLine.note ? mergedLine.note : null
     });
   }
 
-  const subtotal = SHADOW_MODE
-    ? verifiedItems.reduce((sum, item) => sum + item.unit_price * item.quantity, 0)
-    : priceResult.subtotal;
+  const subtotal = priceResult.subtotal;
 
   // 8. Compute server-authoritative delivery fee & total, then insert into `orders`
   let delivery_fee = 0;
