@@ -2223,7 +2223,9 @@
     const dishImageUrlInput = document.getElementById("dish-image-url");
     const dishImagePreview = document.getElementById("dish-image-preview");
     const addDishButton = document.getElementById("add-dish-btn");
+    const addDishOptionsButton = document.getElementById("add-dish-options-btn");
     const addDishError = document.getElementById("add-dish-error");
+    let isAddingDish = false;
     const refreshMenuManagerBtn = document.getElementById("refresh-menu-manager-btn");
 
     function updateDishImagePreview(previewEl, rawUrl) {
@@ -2331,7 +2333,7 @@
       editDishErrorEl.hidden = !msg;
     }
 
-    function openEditDishModal(item) {
+    function openEditDishModal(item, options) {
       activeEditDishItem = item;
       setEditDishError("");
       if (editDishModalSub) {
@@ -2348,6 +2350,12 @@
       updateDishImagePreview(editDishImagePreview, item.image_url || "");
       resetDishOptionsEditor(item);
       openAdminModal("edit-dish-modal");
+      if (options && options.expandOptions && editDishOptionsSection) {
+        editDishOptionsSection.open = true;
+        if (!optEditorState.loaded && !optEditorState.loading && optEditorState.itemId != null) {
+          loadDishOptionsForEditor(optEditorState.itemId);
+        }
+      }
     }
 
     /* ---------- Edit Dish: Options & Add-ons Editor ---------- */
@@ -3594,7 +3602,7 @@
             let moreWrap = null;
             let moreToggleBtn = null;
 
-            if (uiKind === "addons") {
+            if (group.price_mode !== "replace") {
               const maxWrap = document.createElement("label");
               maxWrap.className = "opt-editor-inline-num";
               const maxText = document.createElement("span");
@@ -5358,74 +5366,109 @@
     }
 
     // Add New Dish — `id` is intentionally omitted so Postgres assigns it
-    if (addDishForm) {
-      addDishForm.addEventListener("submit", async function (event) {
-        event.preventDefault();
+    async function submitAddDish(openOptionsAfter) {
+      if (isAddingDish) return;
+      setAddDishError("");
+
+      const categoryId = dishCategorySelect ? dishCategorySelect.value : "";
+      const name = dishNameInput ? dishNameInput.value.trim() : "";
+      const priceText = dishPriceInput ? dishPriceInput.value.trim() : "";
+      const description = dishDescriptionInput ? dishDescriptionInput.value.trim() : "";
+      const imageUrl = dishImageUrlInput ? dishImageUrlInput.value.trim() : "";
+
+      if (!categoryId) {
+        setAddDishError("Please choose a category.");
+        if (dishCategorySelect) dishCategorySelect.focus();
+        return;
+      }
+
+      if (!name) {
+        setAddDishError("Please enter the dish name.");
+        if (dishNameInput) dishNameInput.focus();
+        return;
+      }
+
+      const price = Number(priceText);
+      if (priceText === "" || !Number.isInteger(price) || price < 0) {
+        setAddDishError("Price must be a whole number of 0 or more.");
+        if (dishPriceInput) dishPriceInput.focus();
+        return;
+      }
+
+      const db = getSupabaseClient();
+      if (!db) {
+        setAddDishError("Database client is not available.");
+        return;
+      }
+
+      const payload = {
+        category_id: Number(categoryId),
+        name: name,
+        price: price,
+        description: description || null,
+        image_url: imageUrl || null,
+      };
+
+      isAddingDish = true;
+      if (addDishButton) {
+        addDishButton.disabled = true;
+        if (!openOptionsAfter) addDishButton.textContent = "Adding…";
+      }
+      if (addDishOptionsButton) {
+        addDishOptionsButton.disabled = true;
+        if (openOptionsAfter) addDishOptionsButton.textContent = "Adding…";
+      }
+
+      try {
+        const { data: createdDish, error } = await db
+          .from("menu_items")
+          .insert(payload)
+          .select("*")
+          .single();
+        if (error) throw error;
+
+        if (createdDish && !menuItems.some((m) => String(m.id) === String(createdDish.id))) {
+          menuItems.push(createdDish);
+        }
+
+        if (addDishForm) addDishForm.reset();
+        updateDishImagePreview(dishImagePreview, "");
         setAddDishError("");
+        closeAdminModal("add-dish-modal");
+        showToast("Dish added to the menu.", "success");
+        await loadMenuManager(true);
 
-        const categoryId = dishCategorySelect ? dishCategorySelect.value : "";
-        const name = dishNameInput ? dishNameInput.value.trim() : "";
-        const priceText = dishPriceInput ? dishPriceInput.value.trim() : "";
-        const description = dishDescriptionInput ? dishDescriptionInput.value.trim() : "";
-        const imageUrl = dishImageUrlInput ? dishImageUrlInput.value.trim() : "";
-
-        if (!categoryId) {
-          setAddDishError("Please choose a category.");
-          if (dishCategorySelect) dishCategorySelect.focus();
-          return;
+        if (openOptionsAfter && createdDish) {
+          const refreshedDish =
+            menuItems.find((m) => String(m.id) === String(createdDish.id)) || createdDish;
+          openEditDishModal(refreshedDish, { expandOptions: true });
         }
-
-        if (!name) {
-          setAddDishError("Please enter the dish name.");
-          if (dishNameInput) dishNameInput.focus();
-          return;
-        }
-
-        const price = Number(priceText);
-        if (priceText === "" || !Number.isInteger(price) || price < 0) {
-          setAddDishError("Price must be a whole number of 0 or more.");
-          if (dishPriceInput) dishPriceInput.focus();
-          return;
-        }
-
-        const db = getSupabaseClient();
-        if (!db) {
-          setAddDishError("Database client is not available.");
-          return;
-        }
-
-        const payload = {
-          category_id: Number(categoryId),
-          name: name,
-          price: price,
-          description: description || null,
-          image_url: imageUrl || null,
-        };
-
+      } catch (err) {
+        console.error("Could not add dish:", err);
+        setAddDishError(err.message || "Could not add the dish. Please try again.");
+      } finally {
+        isAddingDish = false;
         if (addDishButton) {
-          addDishButton.disabled = true;
-          addDishButton.textContent = "Adding…";
+          addDishButton.disabled = false;
+          addDishButton.textContent = "Add Dish";
         }
-
-        try {
-          const { error } = await db.from("menu_items").insert(payload);
-          if (error) throw error;
-
-          addDishForm.reset();
-          updateDishImagePreview(dishImagePreview, "");
-          setAddDishError("");
-          closeAdminModal("add-dish-modal");
-          showToast("Dish added to the menu.", "success");
-          await loadMenuManager(true);
-        } catch (err) {
-          console.error("Could not add dish:", err);
-          setAddDishError(err.message || "Could not add the dish. Please try again.");
-        } finally {
-          if (addDishButton) {
-            addDishButton.disabled = false;
-            addDishButton.textContent = "Add Dish";
-          }
+        if (addDishOptionsButton) {
+          addDishOptionsButton.disabled = false;
+          addDishOptionsButton.textContent = "Add Dish & Set Options →";
         }
+      }
+    }
+
+    if (addDishForm) {
+      addDishForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        submitAddDish(false);
+      });
+    }
+
+    if (addDishOptionsButton) {
+      addDishOptionsButton.addEventListener("click", function () {
+        submitAddDish(true);
       });
     }
 

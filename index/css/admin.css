@@ -2397,7 +2397,7 @@ button {
 
 .opt-editor-options-head {
   display: grid;
-  grid-template-columns: 1fr 100px 76px 92px;
+  grid-template-columns: minmax(0, 1fr) 100px 90px 108px;
   gap: 8px;
   padding: 0 8px;
   font-size: 0.74rem;
@@ -2409,13 +2409,20 @@ button {
 
 .opt-editor-option-row {
   display: grid;
-  grid-template-columns: 1fr 100px 76px 92px;
+  grid-template-columns: minmax(0, 1fr) 100px 90px 108px;
   gap: 8px;
   align-items: center;
   padding: 8px;
   border-radius: var(--radius-xs);
   background: var(--surface);
   border: 1px solid var(--border);
+}
+
+.opt-editor-option-row > input[type="text"],
+.opt-editor-option-row > input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .opt-editor-empty-card {
@@ -2524,7 +2531,7 @@ button {
   }
 
   .opt-editor-option-row {
-    grid-template-columns: 1fr 90px;
+    grid-template-columns: minmax(0, 1fr) 90px;
   }
 
   .opt-editor-row-btns {
