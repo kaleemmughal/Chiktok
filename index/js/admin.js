@@ -2125,6 +2125,7 @@
     if (openAddDishModalBtn) {
       openAddDishModalBtn.addEventListener("click", function () {
         setAddDishError("");
+        updateDishImagePreview(dishImagePreview, dishImageUrlInput ? dishImageUrlInput.value : "");
         openAdminModal("add-dish-modal");
       });
     }
@@ -2220,9 +2221,37 @@
     const dishPriceInput = document.getElementById("dish-price");
     const dishDescriptionInput = document.getElementById("dish-description");
     const dishImageUrlInput = document.getElementById("dish-image-url");
+    const dishImagePreview = document.getElementById("dish-image-preview");
     const addDishButton = document.getElementById("add-dish-btn");
     const addDishError = document.getElementById("add-dish-error");
     const refreshMenuManagerBtn = document.getElementById("refresh-menu-manager-btn");
+
+    function updateDishImagePreview(previewEl, rawUrl) {
+      if (!previewEl) return;
+      previewEl.textContent = "";
+      const cleaned = safeUrl(String(rawUrl || "").trim());
+      if (!cleaned) {
+        previewEl.textContent = "🍲";
+        return;
+      }
+      const src = typeof imgUrl === "function" ? imgUrl(cleaned, 96) : cleaned;
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = "";
+      img.width = 44;
+      img.height = 44;
+      img.decoding = "async";
+      img.addEventListener("error", function () {
+        previewEl.textContent = "🍲";
+      });
+      previewEl.appendChild(img);
+    }
+
+    if (dishImageUrlInput) {
+      dishImageUrlInput.addEventListener("input", function () {
+        updateDishImagePreview(dishImagePreview, dishImageUrlInput.value);
+      });
+    }
 
     function setAddDishError(message) {
       if (!addDishError) return;
@@ -2285,9 +2314,16 @@
     const editDishPriceInput = document.getElementById("edit-dish-price");
     const editDishDescInput = document.getElementById("edit-dish-description");
     const editDishImageInput = document.getElementById("edit-dish-image-url");
+    const editDishImagePreview = document.getElementById("edit-dish-image-preview");
     const editDishErrorEl = document.getElementById("edit-dish-error");
     const editDishSaveBtn = document.getElementById("edit-dish-save-btn");
     const editDishModalSub = document.getElementById("edit-dish-modal-sub");
+
+    if (editDishImageInput) {
+      editDishImageInput.addEventListener("input", function () {
+        updateDishImagePreview(editDishImagePreview, editDishImageInput.value);
+      });
+    }
 
     function setEditDishError(msg) {
       if (!editDishErrorEl) return;
@@ -2309,6 +2345,7 @@
       }
       if (editDishDescInput) editDishDescInput.value = item.description || "";
       if (editDishImageInput) editDishImageInput.value = item.image_url || "";
+      updateDishImagePreview(editDishImagePreview, item.image_url || "");
       resetDishOptionsEditor(item);
       openAdminModal("edit-dish-modal");
     }
@@ -2328,6 +2365,7 @@
       loaded: false,
       loading: false,
       saving: false,
+      reusePanelOpen: false,
       hasBranchPriceOverride: false,
       groups: [],
       detachedGroupIds: [],
@@ -2346,16 +2384,52 @@
       return "optc-" + optClientSeq++;
     }
 
+    function deriveGroupUiKind(priceMode, minSel, maxSel) {
+      const mode = priceMode === "replace" ? "replace" : "add";
+      if (mode === "replace") {
+        return minSel === 1 && maxSel === 1 ? "sizes" : "readonly";
+      }
+      if (
+        !Number.isInteger(minSel) ||
+        minSel < 0 ||
+        !Number.isInteger(maxSel) ||
+        maxSel < 1 ||
+        minSel > maxSel
+      ) {
+        return "readonly";
+      }
+      return maxSel >= 2 ? "addons" : "choices";
+    }
+
+    function getGroupTypeLabel(group) {
+      const kind = group.uiKind || deriveGroupUiKind(group.price_mode, group.min_select, group.max_select);
+      if (kind === "sizes") return "Sizes";
+      if (kind === "addons") return "Add-ons";
+      if (kind === "choices") return "Choices";
+      return group.price_mode === "replace" ? "Sizes" : "List";
+    }
+
+    function getGroupTypeBadgeClass(group) {
+      const kind = group.uiKind || deriveGroupUiKind(group.price_mode, group.min_select, group.max_select);
+      if (kind === "sizes" || group.price_mode === "replace") {
+        return "opt-editor-group-badge opt-editor-group-badge--replace";
+      }
+      if (kind === "choices") {
+        return "opt-editor-group-badge opt-editor-group-badge--choices";
+      }
+      return "opt-editor-group-badge";
+    }
+
     function formatOptionsSummaryText(groups) {
       if (!Array.isArray(groups) || groups.length === 0) return "None";
-      const groupCount = groups.length;
+      const listCount = groups.length;
       const optionCount = groups.reduce(
         (sum, g) => sum + (Array.isArray(g.options) ? g.options.length : 0),
         0
       );
-      const gWord = groupCount === 1 ? "group" : "groups";
+      const lWord = listCount === 1 ? "list" : "lists";
       const oWord = optionCount === 1 ? "option" : "options";
-      return `${groupCount} ${gWord}, ${optionCount} ${oWord}`;
+      return `${listCount} ${lWord}, ${optionCount} ${oWord}`;
     }
 
     function updateOptionsSummaryEl() {
@@ -2384,6 +2458,7 @@
       optEditorState.loaded = false;
       optEditorState.loading = false;
       optEditorState.saving = false;
+      optEditorState.reusePanelOpen = false;
       optEditorState.hasBranchPriceOverride = false;
       optEditorState.groups = [];
       optEditorState.detachedGroupIds = [];
@@ -2556,6 +2631,15 @@
                   : oIdx,
               };
             });
+            const minSel = Number.isInteger(Number(att.min_select))
+              ? Number(att.min_select)
+              : mode === "replace"
+              ? 1
+              : 0;
+            const maxSel = Number.isInteger(Number(att.max_select))
+              ? Number(att.max_select)
+              : 1;
+            const uiKind = deriveGroupUiKind(mode, minSel, maxSel);
             return {
               clientId: nextOptClientId(),
               group_id: g.id,
@@ -2566,18 +2650,13 @@
               origName: String(g.name || ""),
               label: att.label ? String(att.label) : "",
               price_mode: mode,
-              min_select: Number.isInteger(Number(att.min_select))
-                ? Number(att.min_select)
-                : mode === "replace"
-                ? 1
-                : 0,
-              max_select: Number.isInteger(Number(att.max_select))
-                ? Number(att.max_select)
-                : 1,
+              min_select: minSel,
+              max_select: maxSel,
               sort_order: Number.isInteger(Number(att.sort_order))
                 ? Number(att.sort_order)
                 : idx,
-              showAdvanced: false,
+              uiKind,
+              showMoreRules: uiKind === "addons" && minSel >= 2,
               options: mappedOpts,
             };
           })
@@ -2611,7 +2690,7 @@
       );
       if (mode === "replace" && hasReplace) {
         optEditorState.saveError =
-          "An item can have at most one Size (replace-mode) group.";
+          "A dish can have at most one Sizes list.";
         renderDishOptionsEditor();
         return;
       }
@@ -2643,6 +2722,8 @@
         optEditorState.detachedGroupIds = optEditorState.detachedGroupIds.filter(
           (id) => String(id) !== String(g.id)
         );
+        const initMin = mode === "replace" ? 1 : 0;
+        const initMax = 1;
         optEditorState.groups.push({
           clientId: nextOptClientId(),
           group_id: g.id,
@@ -2653,10 +2734,11 @@
           origName: String(g.name || ""),
           label: "",
           price_mode: mode,
-          min_select: mode === "replace" ? 1 : 0,
-          max_select: 1,
+          min_select: initMin,
+          max_select: initMax,
           sort_order: optEditorState.groups.length,
-          showAdvanced: false,
+          uiKind: deriveGroupUiKind(mode, initMin, initMax),
+          showMoreRules: false,
           options: existingOpts.map((o, oIdx) => {
             const ov = ovMap.get(String(o.id)) || null;
             const defaultStr =
@@ -2690,9 +2772,9 @@
         updateOptionsSummaryEl();
         renderDishOptionsEditor();
       } catch (err) {
-        console.error("Could not attach existing group:", err);
+        console.error("Could not attach existing list:", err);
         optEditorState.saveError =
-          "Could not attach that group right now. Please try again.";
+          "Could not add that list right now. Please try again.";
         renderDishOptionsEditor();
       }
     }
@@ -2763,7 +2845,7 @@
 
       optionLibraryList.textContent = "";
       optionLibraryList.appendChild(
-        makeElement("p", "opt-editor-empty", "Loading groups…")
+        makeElement("p", "opt-editor-empty", "Loading lists…")
       );
 
       try {
@@ -2790,11 +2872,11 @@
 
         renderOptionLibrary(optEditorState.allGroups, usedBy);
       } catch (err) {
-        console.error("Could not load option group library:", err);
+        console.error("Could not load saved option lists:", err);
         optionLibraryList.textContent = "";
         if (optionLibraryError) {
           optionLibraryError.textContent =
-            "Could not load option groups right now.";
+            "Could not load saved lists right now.";
           optionLibraryError.hidden = false;
         }
       }
@@ -2805,7 +2887,7 @@
       optionLibraryList.textContent = "";
       if (!groups || groups.length === 0) {
         optionLibraryList.appendChild(
-          makeElement("p", "opt-editor-empty", "No option groups created yet.")
+          makeElement("p", "opt-editor-empty", "No saved lists created yet.")
         );
         return;
       }
@@ -2819,19 +2901,19 @@
         nameInput.type = "text";
         nameInput.maxLength = 60;
         nameInput.value = String(g.name || "");
-        nameInput.setAttribute("aria-label", "Group name");
+        nameInput.setAttribute("aria-label", "List name");
 
         const modeBadge = makeElement(
           "span",
           "opt-editor-group-badge" +
             (g.price_mode === "replace" ? " opt-editor-group-badge--replace" : ""),
-          g.price_mode === "replace" ? "Replace" : "Add"
+          g.price_mode === "replace" ? "Sizes" : "Extra charge"
         );
 
         const meta = makeElement(
           "span",
           "opt-library-meta",
-          `Used by ${count} ${count === 1 ? "item" : "items"}`
+          `Used by ${count} ${count === 1 ? "dish" : "dishes"}`
         );
 
         const renameBtn = document.createElement("button");
@@ -2843,14 +2925,14 @@
           if (nextName.length < 1 || nextName.length > 60) {
             if (optionLibraryError) {
               optionLibraryError.textContent =
-                "Group name must be 1 to 60 characters.";
+                "List name must be 1 to 60 characters.";
               optionLibraryError.hidden = false;
             }
             return;
           }
           if (count > 1) {
             const ok = window.confirm(
-              `Used by ${count} items; this changes all of them. Rename to "${nextName}"?`
+              `Used by ${count} dishes. Changes apply to all of them. Rename to "${nextName}"?`
             );
             if (!ok) return;
           }
@@ -2864,15 +2946,15 @@
               .eq("id", g.id);
             if (error) throw error;
             g.name = nextName;
-            showToast("Group renamed.", "success");
+            showToast("List renamed.", "success");
             if (optEditorState.loaded && optEditorState.itemId != null) {
               loadDishOptionsForEditor(optEditorState.itemId);
             }
           } catch (err) {
-            console.error("Could not rename group:", err);
+            console.error("Could not rename list:", err);
             if (optionLibraryError) {
               optionLibraryError.textContent =
-                "Could not rename group right now.";
+                "Could not rename list right now.";
               optionLibraryError.hidden = false;
             }
           } finally {
@@ -2887,11 +2969,11 @@
         deleteBtn.disabled = count > 0;
         deleteBtn.title =
           count > 0
-            ? "Detach from all items before deleting."
-            : "Delete unused group";
+            ? "Remove from all dishes before deleting."
+            : "Delete unused list";
         deleteBtn.addEventListener("click", async () => {
           if (count > 0) return;
-          if (!window.confirm(`Delete unused group "${g.name}"?`)) return;
+          if (!window.confirm(`Delete unused list "${g.name}"?`)) return;
           const db = getSupabaseClient();
           if (!db) return;
           deleteBtn.disabled = true;
@@ -2901,14 +2983,14 @@
               .delete()
               .eq("id", g.id);
             if (error) throw error;
-            showToast("Group deleted.", "success");
+            showToast("List deleted.", "success");
             await loadOptionLibrary();
             if (optEditorState.loaded) renderDishOptionsEditor();
           } catch (err) {
-            console.error("Could not delete group:", err);
+            console.error("Could not delete list:", err);
             if (optionLibraryError) {
               optionLibraryError.textContent =
-                "Could not delete group right now.";
+                "Could not delete list right now.";
               optionLibraryError.hidden = false;
             }
             deleteBtn.disabled = false;
@@ -2928,14 +3010,15 @@
           clientId: nextOptClientId(),
           group_id: null,
           isNew: true,
-          name: "Size",
+          name: "Sizes",
           origName: "",
           label: "",
           price_mode: "replace",
           min_select: 1,
           max_select: 1,
           sort_order: optEditorState.groups.length,
-          showAdvanced: false,
+          uiKind: "sizes",
+          showMoreRules: false,
           options: [
             {
               clientId: nextOptClientId(),
@@ -2955,14 +3038,15 @@
           clientId: nextOptClientId(),
           group_id: null,
           isNew: true,
-          name: "Extras",
+          name: "Add-ons",
           origName: "",
           label: "",
           price_mode: "add",
           min_select: 0,
           max_select: 5,
           sort_order: optEditorState.groups.length,
-          showAdvanced: false,
+          uiKind: "addons",
+          showMoreRules: false,
           options: [
             {
               clientId: nextOptClientId(),
@@ -2989,7 +3073,8 @@
           min_select: 1,
           max_select: 1,
           sort_order: optEditorState.groups.length,
-          showAdvanced: false,
+          uiKind: "choices",
+          showMoreRules: false,
           options: [
             {
               clientId: nextOptClientId(),
@@ -3005,32 +3090,7 @@
           ],
         };
       } else {
-        group = {
-          clientId: nextOptClientId(),
-          group_id: null,
-          isNew: true,
-          name: "",
-          origName: "",
-          label: "",
-          price_mode: "add",
-          min_select: 0,
-          max_select: 1,
-          sort_order: optEditorState.groups.length,
-          showAdvanced: true,
-          options: [
-            {
-              clientId: nextOptClientId(),
-              id: null,
-              isNew: true,
-              name: "",
-              priceText: "",
-              default_price: null,
-              override_id: null,
-              is_active: true,
-              sort_order: 0,
-            },
-          ],
-        };
+        return;
       }
       optEditorState.groups.push(group);
       optEditorState.saveError = "";
@@ -3053,14 +3113,14 @@
       const optionErrors = new Map();
 
       if (optEditorState.groups.length > OPT_MAX_GROUPS) {
-        globalErrors.push(`At most ${OPT_MAX_GROUPS} groups are allowed per item.`);
+        globalErrors.push(`At most ${OPT_MAX_GROUPS} lists are allowed per dish.`);
       }
 
       const replaceCount = optEditorState.groups.filter(
         (g) => g.price_mode === "replace"
       ).length;
       if (replaceCount > 1) {
-        globalErrors.push("An item can have at most one Size (replace-mode) group.");
+        globalErrors.push("A dish can have at most one Sizes list.");
       }
 
       optEditorState.groups.forEach((group) => {
@@ -3072,10 +3132,10 @@
         const maxSel = Number(group.max_select);
 
         if (gName.length < 1 || gName.length > 60) {
-          gErrs.push("Group name must be 1 to 60 characters.");
+          gErrs.push("List name must be 1 to 60 characters.");
         }
         if (gLabel.length > 60) {
-          gErrs.push("Shown label must be 60 characters or fewer.");
+          gErrs.push("Title shown to customers must be 60 characters or fewer.");
         }
         if (
           !Number.isInteger(minSel) ||
@@ -3083,24 +3143,24 @@
           !Number.isInteger(maxSel) ||
           maxSel < 1
         ) {
-          gErrs.push("Min must be 0 or more, and max must be 1 or more.");
+          gErrs.push("Minimum must be 0 or more, and maximum must be 1 or more.");
         } else if (minSel > maxSel) {
-          gErrs.push("Min cannot be above max.");
+          gErrs.push("Minimum cannot be above maximum.");
         }
         if (mode === "replace" && (minSel !== 1 || maxSel !== 1)) {
-          gErrs.push("Size (replace-mode) groups must have min 1 and max 1.");
+          gErrs.push("Sizes lists must be required with customers picking 1.");
         }
 
         const opts = Array.isArray(group.options) ? group.options : [];
         if (opts.length > OPT_MAX_OPTIONS_PER_GROUP) {
           gErrs.push(
-            `At most ${OPT_MAX_OPTIONS_PER_GROUP} options are allowed per group.`
+            `At most ${OPT_MAX_OPTIONS_PER_GROUP} options are allowed per list.`
           );
         }
 
         const activeCount = opts.filter((o) => o.is_active !== false).length;
         if (Number.isInteger(minSel) && minSel >= 1 && activeCount < 1) {
-          gErrs.push("A required group needs at least one active option.");
+          gErrs.push("A required list needs at least one available option.");
         }
 
         opts.forEach((opt) => {
@@ -3113,15 +3173,15 @@
           if (parsed.empty) {
             oErrs.push(
               mode === "replace"
-                ? "Replace options need a price of at least 1."
-                : "Add options need a price of 0 or more."
+                ? "Sizes need a price of at least 1."
+                : "Enter a price of 0 or more (0 = free)."
             );
           } else if (!parsed.valid) {
             oErrs.push("Price must be a whole number.");
           } else if (mode === "replace" && (parsed.value < 1 || parsed.value > OPT_MAX_PRICE)) {
-            oErrs.push("Replace options need a price of at least 1.");
+            oErrs.push("Sizes need a price of at least 1.");
           } else if (mode === "add" && (parsed.value < 0 || parsed.value > OPT_MAX_PRICE)) {
-            oErrs.push("Add options need a price of 0 or more.");
+            oErrs.push("Extra charge must be 0 or more.");
           }
           if (mode === "add" && String(opt.itemPriceText ?? "").trim() !== "") {
             const itemParsed = parseWholePrice(opt.itemPriceText);
@@ -3130,7 +3190,7 @@
               itemParsed.value < 0 ||
               itemParsed.value > OPT_MAX_PRICE
             ) {
-              oErrs.push("This item price must be a whole number of 0 or more.");
+              oErrs.push("This dish price must be a whole number of 0 or more.");
             }
           }
           if (oErrs.length > 0) {
@@ -3230,7 +3290,7 @@
       const branchWarn = makeElement(
         "div",
         "opt-editor-warning",
-        "Branch price overrides on this item no longer apply; set size prices per branch instead."
+        "Branch price overrides on this dish no longer apply; set size prices per branch instead."
       );
       branchWarn.setAttribute("data-opt-branch-warning", "");
       branchWarn.hidden = !(
@@ -3250,10 +3310,10 @@
       globalErrBox.hidden = true;
       editDishOptionsBody.appendChild(globalErrBox);
 
-      // Add group chooser
+      // Add list preset chooser (+ Sizes, + Add-ons, + Choices) + single "Reuse a saved list" link
       const chooser = document.createElement("div");
       chooser.className = "opt-editor-chooser";
-      const chooserLabel = makeElement("span", "opt-editor-chooser-label", "Add group:");
+      const chooserLabel = makeElement("span", "opt-editor-chooser-label", "Add list:");
       chooser.appendChild(chooserLabel);
 
       const hasReplace = optEditorState.groups.some(
@@ -3262,10 +3322,9 @@
       const atMaxGroups = optEditorState.groups.length >= OPT_MAX_GROUPS;
 
       [
-        { id: "size", label: "Size", disabled: atMaxGroups || hasReplace },
-        { id: "extras", label: "Extras", disabled: atMaxGroups },
-        { id: "choose_one", label: "Choose one", disabled: atMaxGroups },
-        { id: "custom", label: "Custom", disabled: atMaxGroups },
+        { id: "size", label: "Sizes", disabled: atMaxGroups || hasReplace },
+        { id: "extras", label: "Add-ons", disabled: atMaxGroups },
+        { id: "choose_one", label: "Choices", disabled: atMaxGroups },
       ].forEach((preset) => {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -3276,17 +3335,37 @@
         chooser.appendChild(btn);
       });
 
-      const libBtn = document.createElement("button");
-      libBtn.type = "button";
-      libBtn.className = "btn btn-ghost btn-sm";
-      libBtn.style.marginLeft = "auto";
-      libBtn.textContent = "Group Library";
-      libBtn.disabled = optEditorState.saving;
-      libBtn.addEventListener("click", openOptionLibraryModal);
-      chooser.appendChild(libBtn);
+      const reuseToggleBtn = document.createElement("button");
+      reuseToggleBtn.type = "button";
+      reuseToggleBtn.className = "opt-editor-reuse-toggle";
+      reuseToggleBtn.textContent = optEditorState.reusePanelOpen
+        ? "Hide saved lists"
+        : "Reuse a saved list";
+      reuseToggleBtn.setAttribute(
+        "aria-expanded",
+        optEditorState.reusePanelOpen ? "true" : "false"
+      );
+      reuseToggleBtn.disabled = optEditorState.saving;
+      chooser.appendChild(reuseToggleBtn);
       editDishOptionsBody.appendChild(chooser);
 
-      // Use existing group picker
+      // Collapsible "Reuse a saved list" panel (picker + Manage saved lists)
+      const reusePanel = document.createElement("div");
+      reusePanel.className = "opt-editor-reuse-panel";
+      reusePanel.hidden = !optEditorState.reusePanelOpen;
+
+      reuseToggleBtn.addEventListener("click", () => {
+        optEditorState.reusePanelOpen = !optEditorState.reusePanelOpen;
+        reusePanel.hidden = !optEditorState.reusePanelOpen;
+        reuseToggleBtn.textContent = optEditorState.reusePanelOpen
+          ? "Hide saved lists"
+          : "Reuse a saved list";
+        reuseToggleBtn.setAttribute(
+          "aria-expanded",
+          optEditorState.reusePanelOpen ? "true" : "false"
+        );
+      });
+
       const attachedIds = new Set(
         optEditorState.groups
           .filter((g) => g.group_id != null)
@@ -3295,29 +3374,30 @@
       const reusableGroups = optEditorState.allGroups.filter(
         (g) => !attachedIds.has(String(g.id))
       );
+
       if (reusableGroups.length > 0) {
         const reuseRow = document.createElement("div");
         reuseRow.className = "opt-editor-reuse-row";
 
         const select = document.createElement("select");
-        select.setAttribute("aria-label", "Use existing group");
+        select.setAttribute("aria-label", "Pick a saved list");
         const placeholderOpt = document.createElement("option");
         placeholderOpt.value = "";
-        placeholderOpt.textContent = "Use existing group…";
+        placeholderOpt.textContent = "Pick a saved list…";
         select.appendChild(placeholderOpt);
 
         reusableGroups.forEach((g) => {
           const count = optEditorState.usedByMap.get(String(g.id)) || 0;
           const opt = document.createElement("option");
           opt.value = String(g.id);
-          opt.textContent = `${String(g.name || "")} (${g.price_mode === "replace" ? "Replace" : "Add"} · used by ${count} ${count === 1 ? "item" : "items"})`;
+          opt.textContent = `${String(g.name || "")} (${g.price_mode === "replace" ? "Sizes" : "Extra charge"} · used by ${count} ${count === 1 ? "dish" : "dishes"})`;
           select.appendChild(opt);
         });
 
         const attachBtn = document.createElement("button");
         attachBtn.type = "button";
         attachBtn.className = "btn btn-ghost btn-sm";
-        attachBtn.textContent = "Attach";
+        attachBtn.textContent = "Add list";
         attachBtn.disabled = true;
         select.addEventListener("change", () => {
           attachBtn.disabled =
@@ -3329,20 +3409,46 @@
         });
 
         reuseRow.append(select, attachBtn);
-        editDishOptionsBody.appendChild(reuseRow);
-      }
-
-      // Groups list
-      if (optEditorState.groups.length === 0) {
-        editDishOptionsBody.appendChild(
+        reusePanel.appendChild(reuseRow);
+      } else {
+        reusePanel.appendChild(
           makeElement(
             "p",
             "opt-editor-empty",
-            "No option groups attached to this item yet."
+            "No other saved lists available to add yet."
+          )
+        );
+      }
+
+      const reuseFooter = document.createElement("div");
+      reuseFooter.className = "opt-editor-reuse-footer";
+      const manageListsBtn = document.createElement("button");
+      manageListsBtn.type = "button";
+      manageListsBtn.className = "opt-editor-manage-link";
+      manageListsBtn.textContent = "Manage saved lists →";
+      manageListsBtn.disabled = optEditorState.saving;
+      manageListsBtn.addEventListener("click", openOptionLibraryModal);
+      reuseFooter.appendChild(manageListsBtn);
+      reusePanel.appendChild(reuseFooter);
+
+      editDishOptionsBody.appendChild(reusePanel);
+
+      // Lists
+      if (optEditorState.groups.length === 0) {
+        editDishOptionsBody.appendChild(
+          makeElement(
+            "div",
+            "opt-editor-empty-card",
+            "No lists yet. Pick Sizes, Add-ons, or Choices above to let customers customize this dish."
           )
         );
       } else {
         optEditorState.groups.forEach((group, gIdx) => {
+          const uiKind =
+            group.uiKind ||
+            deriveGroupUiKind(group.price_mode, group.min_select, group.max_select);
+          group.uiKind = uiKind;
+
           const groupEl = document.createElement("div");
           groupEl.className = "opt-editor-group";
           groupEl.setAttribute("data-opt-group-id", group.clientId);
@@ -3357,26 +3463,25 @@
 
           const modeBadge = makeElement(
             "span",
-            "opt-editor-group-badge" +
-              (group.price_mode === "replace" ? " opt-editor-group-badge--replace" : ""),
-            group.price_mode === "replace" ? "Replace price" : "Add price"
+            getGroupTypeBadgeClass(group),
+            getGroupTypeLabel(group)
           );
           const titleSpan = makeElement(
             "strong",
             "",
-            group.name.trim() || "Untitled group"
+            group.name.trim() || "Untitled list"
           );
           badgeWrap.append(modeBadge, titleSpan);
 
           const removeGroupBtn = document.createElement("button");
           removeGroupBtn.type = "button";
           removeGroupBtn.className = "btn btn-ghost btn-sm";
-          removeGroupBtn.textContent = group.isNew ? "Remove" : "Detach";
+          removeGroupBtn.textContent = group.isNew ? "Remove" : "Remove from dish";
           removeGroupBtn.disabled = optEditorState.saving;
           removeGroupBtn.addEventListener("click", () => {
             if (!group.isNew && !group.isNewAttachment && group.group_id != null) {
               const ok = window.confirm(
-                `Detach "${group.name.trim() || "this group"}" from this item? Its item-specific prices will stop applying.`
+                `Remove "${group.name.trim() || "this list"}" from this dish? Its dish-specific prices will stop applying.`
               );
               if (!ok) return;
               optEditorState.detachedGroupIds.push(group.group_id);
@@ -3389,32 +3494,41 @@
           head.append(badgeWrap, removeGroupBtn);
           groupEl.appendChild(head);
 
-          if (!group.isNew && group.usedByCount > 1) {
+          // Shared warning: N excludes the current dish
+          const otherDishCount = !group.isNew
+            ? Math.max(0, group.usedByCount - 1)
+            : 0;
+          if (otherDishCount > 0) {
             const sharedNotice = makeElement(
               "div",
               "opt-editor-shared-notice",
-              `Used by ${group.usedByCount} items; this changes all of them.`
+              `Also used by ${otherDishCount} ${otherDishCount === 1 ? "dish" : "dishes"}. Changes apply to all of them.`
             );
             groupEl.appendChild(sharedNotice);
           }
 
-          // Group name & label
+          // List name & customer-facing title
           const fields = document.createElement("div");
           fields.className = "opt-editor-group-fields";
 
           const nameField = document.createElement("div");
           nameField.className = "field";
           const nameLbl = document.createElement("label");
-          nameLbl.textContent = "Group name";
+          nameLbl.textContent = "List name";
           const nameInput = document.createElement("input");
           nameInput.type = "text";
           nameInput.maxLength = 60;
           nameInput.value = group.name;
-          nameInput.placeholder = "e.g. Size, Extras";
+          nameInput.placeholder =
+            uiKind === "sizes"
+              ? "e.g. Pizza Sizes"
+              : uiKind === "addons"
+              ? "e.g. Extra Toppings"
+              : "e.g. Spice Level";
           nameInput.disabled = optEditorState.saving;
           nameInput.addEventListener("input", () => {
             group.name = nameInput.value;
-            titleSpan.textContent = group.name.trim() || "Untitled group";
+            titleSpan.textContent = group.name.trim() || "Untitled list";
             updateOptionsValidationUI();
           });
           nameField.append(nameLbl, nameInput);
@@ -3422,12 +3536,12 @@
           const labelField = document.createElement("div");
           labelField.className = "field";
           const shownLbl = document.createElement("label");
-          shownLbl.textContent = "Shown label (optional)";
+          shownLbl.textContent = "Title shown to customers (optional)";
           const labelInput = document.createElement("input");
           labelInput.type = "text";
           labelInput.maxLength = 60;
           labelInput.value = group.label;
-          labelInput.placeholder = "Shown instead of group name";
+          labelInput.placeholder = "Shown instead of list name";
           labelInput.disabled = optEditorState.saving;
           labelInput.addEventListener("input", () => {
             group.label = labelInput.value;
@@ -3438,89 +3552,177 @@
           fields.append(nameField, labelField);
           groupEl.appendChild(fields);
 
-          // Advanced toggle
-          const advToggle = document.createElement("button");
-          advToggle.type = "button";
-          advToggle.className = "opt-editor-advanced-toggle";
-          advToggle.textContent = group.showAdvanced ? "Hide Advanced" : "Advanced";
-          const advWrap = document.createElement("div");
-          advWrap.className = "opt-editor-advanced";
-          advWrap.hidden = !group.showAdvanced;
+          // Selection rules (replaces Price mode dropdown, Min/Max select, and Advanced toggle)
+          if (uiKind === "sizes") {
+            groupEl.appendChild(
+              makeElement(
+                "div",
+                "opt-editor-readonly-rule",
+                "Required · Customers pick 1"
+              )
+            );
+          } else if (uiKind === "readonly") {
+            const minDisplay = Number.isFinite(Number(group.min_select))
+              ? String(group.min_select)
+              : "—";
+            const maxDisplay = Number.isFinite(Number(group.max_select))
+              ? String(group.max_select)
+              : "—";
+            groupEl.appendChild(
+              makeElement(
+                "div",
+                "opt-editor-readonly-rule",
+                `Current rule: pick ${minDisplay} to ${maxDisplay} (kept as is)`
+              )
+            );
+          } else {
+            const rulesRow = document.createElement("div");
+            rulesRow.className = "opt-editor-rules-row";
 
-          advToggle.addEventListener("click", () => {
-            group.showAdvanced = !group.showAdvanced;
-            advWrap.hidden = !group.showAdvanced;
-            advToggle.textContent = group.showAdvanced ? "Hide Advanced" : "Advanced";
-          });
+            const reqLabel = document.createElement("label");
+            reqLabel.className = "opt-editor-required-label";
+            const reqCb = document.createElement("input");
+            reqCb.type = "checkbox";
+            reqCb.checked = Number(group.min_select) >= 1;
+            reqCb.disabled = optEditorState.saving;
+            const reqText = document.createElement("span");
+            reqText.textContent = "Required?";
+            reqLabel.append(reqCb, reqText);
+            rulesRow.appendChild(reqLabel);
 
-          const modeField = document.createElement("div");
-          modeField.className = "field";
-          const modeLbl = document.createElement("label");
-          modeLbl.textContent = "Price mode";
-          const modeSelect = document.createElement("select");
-          const optAdd = document.createElement("option");
-          optAdd.value = "add";
-          optAdd.textContent = "Add";
-          const optRep = document.createElement("option");
-          optRep.value = "replace";
-          optRep.textContent = "Replace";
-          modeSelect.append(optAdd, optRep);
-          modeSelect.value = group.price_mode;
-          modeSelect.disabled = !group.isNew || optEditorState.saving;
+            let minInputRef = null;
+            let moreWrap = null;
+            let moreToggleBtn = null;
 
-          const minField = document.createElement("div");
-          minField.className = "field";
-          const minLbl = document.createElement("label");
-          minLbl.textContent = "Min select";
-          const minInput = document.createElement("input");
-          minInput.type = "number";
-          minInput.min = "0";
-          minInput.step = "1";
-          minInput.value = String(group.min_select);
-          minInput.disabled = group.price_mode === "replace" || optEditorState.saving;
-          minInput.addEventListener("input", () => {
-            group.min_select = minInput.value === "" ? NaN : Number(minInput.value);
-            updateOptionsValidationUI();
-          });
-          minField.append(minLbl, minInput);
+            if (uiKind === "addons") {
+              const maxWrap = document.createElement("label");
+              maxWrap.className = "opt-editor-inline-num";
+              const maxText = document.createElement("span");
+              maxText.textContent = "Maximum they can pick";
+              const maxInput = document.createElement("input");
+              maxInput.type = "number";
+              maxInput.min = "1";
+              maxInput.step = "1";
+              maxInput.inputMode = "numeric";
+              maxInput.value = Number.isFinite(Number(group.max_select))
+                ? String(group.max_select)
+                : "";
+              maxInput.disabled = optEditorState.saving;
+              maxInput.addEventListener("input", () => {
+                group.max_select =
+                  maxInput.value === "" ? NaN : Number(maxInput.value);
+                updateOptionsValidationUI();
+              });
+              maxWrap.append(maxText, maxInput);
+              rulesRow.appendChild(maxWrap);
 
-          const maxField = document.createElement("div");
-          maxField.className = "field";
-          const maxLbl = document.createElement("label");
-          maxLbl.textContent = "Max select";
-          const maxInput = document.createElement("input");
-          maxInput.type = "number";
-          maxInput.min = "1";
-          maxInput.step = "1";
-          maxInput.value = String(group.max_select);
-          maxInput.disabled = group.price_mode === "replace" || optEditorState.saving;
-          maxInput.addEventListener("input", () => {
-            group.max_select = maxInput.value === "" ? NaN : Number(maxInput.value);
-            updateOptionsValidationUI();
-          });
-          maxField.append(maxLbl, maxInput);
+              moreToggleBtn = document.createElement("button");
+              moreToggleBtn.type = "button";
+              moreToggleBtn.className = "opt-editor-more-toggle";
+              moreToggleBtn.textContent = group.showMoreRules
+                ? "Hide more options"
+                : "More options";
+              moreToggleBtn.setAttribute(
+                "aria-expanded",
+                group.showMoreRules ? "true" : "false"
+              );
+              rulesRow.appendChild(moreToggleBtn);
 
-          modeSelect.addEventListener("change", () => {
-            group.price_mode = modeSelect.value === "replace" ? "replace" : "add";
-            if (group.price_mode === "replace") {
-              group.min_select = 1;
-              group.max_select = 1;
+              moreWrap = document.createElement("div");
+              moreWrap.className = "opt-editor-more-rules";
+              moreWrap.hidden = !group.showMoreRules;
+
+              const minWrap = document.createElement("label");
+              minWrap.className = "opt-editor-inline-num";
+              const minText = document.createElement("span");
+              minText.textContent = "Minimum they must pick";
+              const minInput = document.createElement("input");
+              minInput.type = "number";
+              minInput.min = "0";
+              minInput.step = "1";
+              minInput.inputMode = "numeric";
+              minInput.value = Number.isFinite(Number(group.min_select))
+                ? String(group.min_select)
+                : "";
+              minInput.disabled = optEditorState.saving;
+              minInput.addEventListener("input", () => {
+                group.min_select =
+                  minInput.value === "" ? NaN : Number(minInput.value);
+                reqCb.checked = Number(group.min_select) >= 1;
+                updateOptionsValidationUI();
+              });
+              minInputRef = minInput;
+              minWrap.append(minText, minInput);
+              moreWrap.appendChild(minWrap);
+
+              moreToggleBtn.addEventListener("click", () => {
+                group.showMoreRules = !group.showMoreRules;
+                moreWrap.hidden = !group.showMoreRules;
+                moreToggleBtn.textContent = group.showMoreRules
+                  ? "Hide more options"
+                  : "More options";
+                moreToggleBtn.setAttribute(
+                  "aria-expanded",
+                  group.showMoreRules ? "true" : "false"
+                );
+              });
             }
-            renderDishOptionsEditor();
-          });
 
-          modeField.append(modeLbl, modeSelect);
-          advWrap.append(modeField, minField, maxField);
-          groupEl.append(advToggle, advWrap);
+            reqCb.addEventListener("change", () => {
+              group.min_select = reqCb.checked ? 1 : 0;
+              if (minInputRef) {
+                minInputRef.value = String(group.min_select);
+              }
+              updateOptionsValidationUI();
+            });
+
+            groupEl.appendChild(rulesRow);
+            if (moreWrap) {
+              groupEl.appendChild(moreWrap);
+            }
+          }
 
           const groupErr = makeElement("div", "opt-editor-field-error", "");
           groupErr.setAttribute("data-opt-group-error", "");
           groupErr.hidden = true;
           groupEl.appendChild(groupErr);
 
-          // Options list
+          // Short price hint (replaces Price mode dropdown)
+          const priceHint = makeElement(
+            "p",
+            "opt-editor-price-hint",
+            group.price_mode === "replace"
+              ? "Enter the full price of each size"
+              : "Enter the extra charge"
+          );
+          groupEl.appendChild(priceHint);
+
+          // Options list with column headers
           const optsList = document.createElement("div");
           optsList.className = "opt-editor-options-list";
+
+          if (group.options.length > 0) {
+            const colsHead = document.createElement("div");
+            colsHead.className = "opt-editor-options-head";
+            const currency = (window.CONFIG && window.CONFIG.currencySymbol) || "Rs";
+            colsHead.append(
+              makeElement(
+                "span",
+                "",
+                group.price_mode === "replace" ? "Size" : "Option"
+              ),
+              makeElement(
+                "span",
+                "",
+                group.price_mode === "replace"
+                  ? `Price (${currency})`
+                  : `Extra (${currency})`
+              ),
+              makeElement("span", "", "Available"),
+              makeElement("span", "", "")
+            );
+            optsList.appendChild(colsHead);
+          }
 
           group.options.forEach((opt, oIdx) => {
             const row = document.createElement("div");
@@ -3532,7 +3734,7 @@
             oNameInput.type = "text";
             oNameInput.maxLength = 60;
             oNameInput.placeholder =
-              group.price_mode === "replace" ? "Size name" : "Option name";
+              group.price_mode === "replace" ? "e.g. Small" : "e.g. Extra Cheese";
             oNameInput.value = opt.name;
             oNameInput.disabled = optEditorState.saving;
             oNameInput.setAttribute("aria-label", "Option name");
@@ -3547,7 +3749,7 @@
             oPriceInput.step = "1";
             oPriceInput.inputMode = "numeric";
             oPriceInput.placeholder =
-              group.price_mode === "replace" ? "Item price" : "Add price";
+              group.price_mode === "replace" ? "Full price" : "0 = free";
             oPriceInput.value = opt.priceText;
             oPriceInput.disabled = optEditorState.saving;
             oPriceInput.setAttribute("aria-label", "Option price");
@@ -3568,7 +3770,7 @@
               updateOptionsValidationUI();
             });
             const activeText = document.createElement("span");
-            activeText.textContent = "Active";
+            activeText.textContent = "Available";
             activeLabel.append(activeCb, activeText);
 
             const btns = document.createElement("div");
@@ -3606,10 +3808,10 @@
             const remBtn = document.createElement("button");
             remBtn.type = "button";
             remBtn.className = "opt-editor-icon-btn";
-            remBtn.title = opt.isNew ? "Remove option" : "Deactivate option";
+            remBtn.title = opt.isNew ? "Remove option" : "Hide option";
             remBtn.setAttribute(
               "aria-label",
-              opt.isNew ? "Remove option" : "Deactivate option"
+              opt.isNew ? "Remove option" : "Hide option"
             );
             remBtn.textContent = "✕";
             remBtn.disabled = optEditorState.saving || (!opt.isNew && !opt.is_active);
@@ -3619,7 +3821,7 @@
                 updateOptionsSummaryEl();
                 renderDishOptionsEditor();
               } else {
-                // Deactivate saved options instead of deleting them
+                // Hide saved options instead of deleting them
                 opt.is_active = false;
                 renderDishOptionsEditor();
               }
@@ -3651,7 +3853,7 @@
                   ? `Default: ${formatOrderMoney(Number(defVal))}`
                   : "Default: none";
               const thisItemLbl = document.createElement("label");
-              thisItemLbl.textContent = "This item:";
+              thisItemLbl.textContent = "This dish only:";
               const itemPriceInput = document.createElement("input");
               itemPriceInput.type = "number";
               itemPriceInput.min = "0";
@@ -3667,7 +3869,7 @@
               const resetBtn = document.createElement("button");
               resetBtn.type = "button";
               resetBtn.className = "opt-editor-reset-btn";
-              resetBtn.textContent = "Reset to default";
+              resetBtn.textContent = "Use default";
               resetBtn.disabled = optEditorState.saving;
               resetBtn.addEventListener("click", () => {
                 opt.itemPriceText = "";
@@ -3688,7 +3890,12 @@
           addOptBtn.type = "button";
           addOptBtn.className = "btn btn-ghost btn-sm";
           addOptBtn.style.alignSelf = "flex-start";
-          addOptBtn.textContent = "+ Add option";
+          addOptBtn.textContent =
+            uiKind === "sizes"
+              ? "+ Add size"
+              : uiKind === "addons"
+              ? "+ Add add-on"
+              : "+ Add choice";
           addOptBtn.disabled =
             group.options.length >= OPT_MAX_OPTIONS_PER_GROUP || optEditorState.saving;
           addOptBtn.addEventListener("click", () => {
@@ -3719,7 +3926,7 @@
       const helperText = makeElement(
         "span",
         "text-muted",
-        "Saved per group. Options are deactivated instead of deleted."
+        "Saved options are hidden instead of deleted."
       );
 
       const saveBtn = document.createElement("button");
@@ -3772,10 +3979,13 @@
       });
       if (sharedEdited.length > 0) {
         const names = sharedEdited
-          .map((g) => `"${g.name.trim()}" (used by ${g.usedByCount} items)`)
+          .map((g) => {
+            const others = Math.max(0, g.usedByCount - 1);
+            return `"${g.name.trim()}" (also used by ${others} ${others === 1 ? "dish" : "dishes"})`;
+          })
           .join(", ");
         const ok = window.confirm(
-          `You are changing shared group(s): ${names}. This changes all items using them. Continue?`
+          `You are changing shared list(s): ${names}. Changes apply to all of them. Continue?`
         );
         if (!ok) return;
       }
@@ -5202,6 +5412,7 @@
           if (error) throw error;
 
           addDishForm.reset();
+          updateDishImagePreview(dishImagePreview, "");
           setAddDishError("");
           closeAdminModal("add-dish-modal");
           showToast("Dish added to the menu.", "success");

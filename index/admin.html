@@ -471,6 +471,18 @@
           <div class="form-section">
             <div class="form-section-title">Dish Details</div>
             <div class="admin-form-grid">
+              <div class="field admin-form-span-2">
+                <label for="dish-name">Dish Name</label>
+                <input
+                  id="dish-name"
+                  name="name"
+                  type="text"
+                  placeholder="e.g. Chicken Karahi"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+
               <div class="field">
                 <label for="dish-category">Category</label>
                 <select id="dish-category" name="category_id" required>
@@ -493,18 +505,6 @@
               </div>
 
               <div class="field admin-form-span-2">
-                <label for="dish-name">Dish Name</label>
-                <input
-                  id="dish-name"
-                  name="name"
-                  type="text"
-                  placeholder="e.g. Chicken Karahi"
-                  autocomplete="off"
-                  required
-                />
-              </div>
-
-              <div class="field admin-form-span-2">
                 <label for="dish-description">Description <span class="optional">(optional)</span></label>
                 <textarea
                   id="dish-description"
@@ -516,16 +516,21 @@
 
               <div class="field admin-form-span-2">
                 <label for="dish-image-url">Image URL <span class="optional">(optional)</span></label>
-                <input
-                  id="dish-image-url"
-                  name="image_url"
-                  type="url"
-                  placeholder="https://…"
-                  autocomplete="off"
-                />
+                <div class="dish-image-field-row">
+                  <div id="dish-image-preview" class="dish-image-preview" aria-hidden="true">🍲</div>
+                  <input
+                    id="dish-image-url"
+                    name="image_url"
+                    type="url"
+                    placeholder="https://…"
+                    autocomplete="off"
+                  />
+                </div>
               </div>
             </div>
           </div>
+
+          <p class="dish-modal-hint">Want to add sizes or add-ons? Add the dish first, then click Edit to attach them.</p>
 
           <div id="add-dish-error" class="form-error" role="alert" aria-live="assertive" hidden></div>
 
@@ -570,7 +575,10 @@
 
               <div class="field admin-form-span-2">
                 <label for="edit-dish-image-url">Image URL <span class="optional">(optional)</span></label>
-                <input id="edit-dish-image-url" type="url" autocomplete="off" />
+                <div class="dish-image-field-row">
+                  <div id="edit-dish-image-preview" class="dish-image-preview" aria-hidden="true">🍲</div>
+                  <input id="edit-dish-image-url" type="url" placeholder="https://…" autocomplete="off" />
+                </div>
               </div>
             </div>
           </div>
@@ -586,7 +594,7 @@
         <details id="edit-dish-options-section" class="opt-editor-section">
           <summary class="opt-editor-summary">
             <span class="opt-editor-summary-title">Options &amp; add-ons</span>
-            <span id="edit-dish-options-summary" class="opt-editor-summary-meta">Closed</span>
+            <span id="edit-dish-options-summary" class="opt-editor-summary-meta">Expand to edit</span>
           </summary>
           <div id="edit-dish-options-body" class="opt-editor-body"></div>
         </details>
@@ -594,20 +602,20 @@
     </div>
   </div>
 
-  <!-- Modal: Option Group Library -->
+  <!-- Modal: Saved Option Lists -->
   <div id="option-library-modal" class="admin-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="option-library-modal-title" hidden>
     <div class="admin-modal">
       <div class="admin-modal-head">
         <div>
-          <h2 id="option-library-modal-title">Option Group Library</h2>
-          <p class="admin-modal-sub">Rename shared groups or delete unused groups.</p>
+          <h2 id="option-library-modal-title">Saved Option Lists</h2>
+          <p class="admin-modal-sub">Rename shared lists or delete unused lists.</p>
         </div>
         <button type="button" class="admin-modal-close" data-close-modal="option-library-modal" aria-label="Close modal">✕</button>
       </div>
       <div class="admin-modal-body">
         <div id="option-library-error" class="opt-editor-error" role="alert" hidden></div>
         <div id="option-library-list" class="opt-library-list">
-          <p class="opt-editor-empty">Loading groups…</p>
+          <p class="opt-editor-empty">Loading lists…</p>
         </div>
       </div>
     </div>
