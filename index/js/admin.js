@@ -110,6 +110,8 @@
 
     const escapeHTML = getEscapeHTML();
     let isOverviewLoaded = false;
+    let isOverviewLoading = false;
+    let roleCheckInFlightUserId = null;
 
     // ---------- Menu Manager & Store Settings state ----------
     let menuCategories = [];
@@ -1595,13 +1597,27 @@
       // Clear any pending login errors
       clearLoginError();
 
-      // Load branches first so branch filter, header title, and order badges are ready
-      await loadAdminBranches();
+      // For branch managers, scope orders/Realtime to their assigned branch before starting
+      if (currentUserRole === "branch_manager") {
+        selectedBranchFilter = String(assignedBranchId);
+      }
 
-      // Load the kitchen queue and menu overview for a verified admin/manager.
-      // Menu Manager and Store Settings load lazily when their tabs are opened.
+      const sessionUserId = verifiedAdminUserId;
+
+      // Start branches, orders, overview, and Realtime in parallel
+      const branchesPromise = loadAdminBranches();
       loadAdminOrders();
       loadAdminOverview();
+      subscribeToLiveOrders();
+      startOrdersPolling();
+      updateConnectionState({ reloadOnRecover: false });
+
+      // Wait for branches so order badges and reloaded manager tabs have branch data
+      await branchesPromise;
+      if (!verifiedAdminUserId || verifiedAdminUserId !== sessionUserId) return;
+      if (ordersHaveLoaded) {
+        renderOrders();
+      }
 
       // If a manager tab is already visible (e.g. after re-authentication), reload it
       const activeTabButton = document.querySelector(".admin-tab.is-active");
@@ -1616,11 +1632,6 @@
         if (activeTabName === "branches") loadBranchesTab();
         if (activeTabName === "promos") loadPromosTab();
       }
-
-      // Start the Realtime subscription and 45s polling fallback after the admin role check confirms authorization
-      subscribeToLiveOrders();
-      startOrdersPolling();
-      updateConnectionState({ reloadOnRecover: false });
     }
 
     function hideAdminContent() {
@@ -1637,6 +1648,7 @@
       setSoundAlertsButtonState(false);
       currentUserRole = null;
       assignedBranchId = null;
+      roleCheckInFlightUserId = null;
       adminBranches = [];
       branchById = new Map();
       selectedBranchFilter = "all";
@@ -1748,13 +1760,19 @@
       const userId = session && session.user ? session.user.id : null;
 
       if (!userId) {
+        verifiedAdminUserId = null;
+        roleCheckInFlightUserId = null;
         hideAdminContent();
         return;
       }
 
-      // Already verified in this page load — just keep the dashboard visible
+      // Already verified in this page load — do not re-run showAdminContent
       if (verifiedAdminUserId === userId) {
-        showAdminContent(session);
+        return;
+      }
+
+      // In-flight guard so getSession and onAuthStateChange only query profiles once
+      if (roleCheckInFlightUserId === userId) {
         return;
       }
 
@@ -1762,6 +1780,7 @@
 
       // Keep admin content hidden until the role has been confirmed
       hideAdminContent();
+      roleCheckInFlightUserId = userId;
 
       let isAuthorized = false;
       let resolvedRole = null;
@@ -1791,6 +1810,10 @@
       } catch (err) {
         console.error("Admin role check exception:", err);
         isAuthorized = false;
+      } finally {
+        if (checkId === roleCheckId) {
+          roleCheckInFlightUserId = null;
+        }
       }
 
       // A newer session check started while this one was in flight
@@ -1830,7 +1853,9 @@
         if (session && session.user) {
           handleActiveSession(session);
         } else {
+          if (roleCheckInFlightUserId !== null) roleCheckId += 1;
           verifiedAdminUserId = null;
+          roleCheckInFlightUserId = null;
           hideAdminContent();
         }
       }, 0);
@@ -1910,6 +1935,9 @@
     // 4. Logout action
     async function handleLogout() {
       try {
+        roleCheckId += 1;
+        verifiedAdminUserId = null;
+        roleCheckInFlightUserId = null;
         unsubscribeFromLiveOrders();
         if (logoutButton) {
           logoutButton.disabled = true;
@@ -1943,11 +1971,12 @@
 
     // 5. Admin Dashboard Menu Overview
     async function loadAdminOverview() {
-      if (isOverviewLoaded) return;
+      if (isOverviewLoaded || isOverviewLoading) return;
       const menuContainer = document.getElementById("admin-menu-container");
       const statMenuCount = document.getElementById("stat-menu-count");
       if (!menuContainer) return;
 
+      isOverviewLoading = true;
       try {
         const [catRes, itemRes] = await Promise.all([
           supabase.from("categories").select("id, name, sort_order").order("sort_order", { ascending: true }),
@@ -2011,6 +2040,8 @@
       } catch (err) {
         console.warn("Could not load menu items in admin:", err);
         menuContainer.innerHTML = `<p class="text-muted">Connected to Supabase. Menu overview will update automatically.</p>`;
+      } finally {
+        isOverviewLoading = false;
       }
     }
 
@@ -2383,7 +2414,7 @@
       renderDishOptionsEditor();
 
       try {
-        const [attachRes, branchOvRes, allGroupsRes, allAttachRes] = await Promise.all([
+        const [attachRes, branchOvRes, allGroupsRes, allAttachRes, optsRes] = await Promise.all([
           db
             .from("menu_item_option_groups")
             .select("menu_item_id, group_id, sort_order, min_select, max_select, label")
@@ -2402,6 +2433,11 @@
           db
             .from("menu_item_option_groups")
             .select("group_id, menu_item_id"),
+          db
+            .from("options")
+            .select("id, group_id, name, default_price, sort_order, is_active")
+            .order("sort_order", { ascending: true })
+            .order("id", { ascending: true }),
         ]);
 
         if (attachRes.error) throw attachRes.error;
@@ -2437,33 +2473,27 @@
         let overrideByOption = new Map();
 
         if (groupIds.length > 0) {
-          const [groupsRes, optsRes] = await Promise.all([
-            db
-              .from("option_groups")
-              .select("id, name, price_mode")
-              .in("id", groupIds),
-            db
-              .from("options")
-              .select("id, group_id, name, default_price, sort_order, is_active")
-              .in("group_id", groupIds)
-              .order("sort_order", { ascending: true })
-              .order("id", { ascending: true }),
-          ]);
-
-          if (groupsRes.error) throw groupsRes.error;
+          if (allGroupsRes.error) throw allGroupsRes.error;
           if (optsRes.error) throw optsRes.error;
 
-          (groupsRes.data || []).forEach((g) => {
-            groupMap.set(String(g.id), g);
+          const attachedGroupIdSet = new Set(groupIds.map((id) => String(id)));
+
+          (allGroupsRes.data || []).forEach((g) => {
+            const key = String(g.id);
+            if (attachedGroupIdSet.has(key)) {
+              groupMap.set(key, g);
+            }
           });
 
           const allOpts = Array.isArray(optsRes.data) ? optsRes.data : [];
-          const optIds = allOpts.map((o) => o.id).filter((id) => id != null);
+          const optIds = [];
 
           allOpts.forEach((o) => {
             const key = String(o.group_id);
+            if (!attachedGroupIdSet.has(key)) return;
             if (!optionsByGroup.has(key)) optionsByGroup.set(key, []);
             optionsByGroup.get(key).push(o);
+            if (o.id != null) optIds.push(o.id);
           });
 
           if (optIds.length > 0) {
@@ -3786,6 +3816,7 @@
             group.group_id = createdGroup.id;
             group.isNew = false;
             group.origName = gName;
+            group.isNewAttachment = true;
 
             const { error: attachErr } = await db
               .from("menu_item_option_groups")
@@ -3798,6 +3829,7 @@
                 label: gLabel,
               });
             if (attachErr) throw attachErr;
+            group.isNewAttachment = false;
           } else {
             if (gName !== group.origName) {
               const { error: updGroupErr } = await db
@@ -3836,83 +3868,116 @@
             }
           }
 
-          for (let oIdx = 0; oIdx < group.options.length; oIdx++) {
-            const opt = group.options[oIdx];
-            const oName = String(opt.name || "").trim();
+          const optMetaList = group.options.map((opt, oIdx) => {
             const parsedPrice = parseWholePrice(opt.priceText);
-            const priceVal = parsedPrice.value;
-            const isActive = opt.is_active !== false;
+            return {
+              opt,
+              oIdx,
+              oName: String(opt.name || "").trim(),
+              priceVal: parsedPrice.value,
+              isActive: opt.is_active !== false,
+              wasNew: opt.isNew || opt.id == null,
+            };
+          });
 
-            if (opt.isNew || opt.id == null) {
-              const defaultPrice = mode === "add" ? priceVal : null;
-              const { data: createdOpt, error: createOptErr } = await db
-                .from("options")
-                .insert({
-                  group_id: group.group_id,
+          const optResults = await Promise.allSettled(
+            optMetaList.map(async ({ opt, oIdx, oName, priceVal, isActive, wasNew }) => {
+              if (wasNew) {
+                const defaultPrice = mode === "add" ? priceVal : null;
+                const { data: createdOpt, error: createOptErr } = await db
+                  .from("options")
+                  .insert({
+                    group_id: group.group_id,
+                    name: oName,
+                    default_price: defaultPrice,
+                    sort_order: oIdx,
+                    is_active: isActive,
+                  })
+                  .select("id")
+                  .single();
+                if (createOptErr) throw createOptErr;
+
+                opt.id = createdOpt.id;
+                opt.isNew = false;
+                opt.default_price = defaultPrice;
+              } else {
+                const updatePayload = {
                   name: oName,
-                  default_price: defaultPrice,
                   sort_order: oIdx,
                   is_active: isActive,
-                })
-                .select("id")
-                .single();
-              if (createOptErr) throw createOptErr;
-
-              opt.id = createdOpt.id;
-              opt.isNew = false;
-              opt.default_price = defaultPrice;
-
-              if (mode === "replace") {
-                opt.override_id = await saveOptionPriceOverride(
-                  db,
-                  opt.id,
-                  itemId,
-                  null,
-                  priceVal
-                );
+                };
+                if (mode === "add") {
+                  updatePayload.default_price = priceVal;
+                }
+                const { error: updOptErr } = await db
+                  .from("options")
+                  .update(updatePayload)
+                  .eq("id", opt.id);
+                if (updOptErr) throw updOptErr;
               }
-            } else {
-              const updatePayload = {
-                name: oName,
-                sort_order: oIdx,
-                is_active: isActive,
-              };
-              if (mode === "add") {
-                updatePayload.default_price = priceVal;
-              }
-              const { error: updOptErr } = await db
-                .from("options")
-                .update(updatePayload)
-                .eq("id", opt.id);
-              if (updOptErr) throw updOptErr;
+            })
+          );
 
-              if (mode === "replace") {
-                opt.override_id = await saveOptionPriceOverride(
-                  db,
-                  opt.id,
-                  itemId,
-                  null,
-                  priceVal
-                );
+          const overrideUpserts = [];
+          const overrideDeleteIds = [];
+
+          for (let i = 0; i < optMetaList.length; i++) {
+            if (optResults[i].status !== "fulfilled") continue;
+            const { opt, priceVal, wasNew } = optMetaList[i];
+            if (mode === "replace") {
+              if (priceVal === null || priceVal === undefined) {
+                overrideDeleteIds.push(opt.id);
               } else {
-                const rawItemPrice = String(opt.itemPriceText ?? "").trim();
-                const parsedItem = parseWholePrice(rawItemPrice);
-                const nextOverridePrice =
-                  rawItemPrice === "" ||
-                  !parsedItem.valid ||
-                  parsedItem.value === priceVal
-                    ? null
-                    : parsedItem.value;
-                opt.override_id = await saveOptionPriceOverride(
-                  db,
-                  opt.id,
-                  itemId,
-                  null,
-                  nextOverridePrice
-                );
+                overrideUpserts.push({
+                  option_id: opt.id,
+                  menu_item_id: itemId,
+                  branch_id: null,
+                  price: priceVal,
+                });
+              }
+            } else if (!wasNew) {
+              const rawItemPrice = String(opt.itemPriceText ?? "").trim();
+              const parsedItem = parseWholePrice(rawItemPrice);
+              const nextOverridePrice =
+                rawItemPrice === "" ||
+                !parsedItem.valid ||
+                parsedItem.value === priceVal
+                  ? null
+                  : parsedItem.value;
+              if (nextOverridePrice === null || nextOverridePrice === undefined) {
+                overrideDeleteIds.push(opt.id);
+              } else {
+                overrideUpserts.push({
+                  option_id: opt.id,
+                  menu_item_id: itemId,
+                  branch_id: null,
+                  price: nextOverridePrice,
+                });
               }
             }
           }
+
+          if (overrideUpserts.length > 0) {
+            const { error: upsertOvErr } = await db
+              .from("option_price_overrides")
+              .upsert(overrideUpserts, {
+                onConflict: "option_id,menu_item_id,branch_id",
+              });
+            if (upsertOvErr) throw upsertOvErr;
+          }
+
+          if (overrideDeleteIds.length > 0) {
+            const { error: deleteOvErr } = await db
+              .from("option_price_overrides")
+              .delete()
+              .eq("menu_item_id", itemId)
+              .is("branch_id", null)
+              .in("option_id", overrideDeleteIds);
+            if (deleteOvErr) throw deleteOvErr;
+          }
+
+          const failedOpt = optResults.find((res) => res.status === "rejected");
+          if (failedOpt) throw failedOpt.reason;
         }
 
         showToast("Options saved.", "success");
@@ -4021,8 +4086,13 @@
       const priceText = escapeHTML(formatOrderMoney(item.price || 0));
 
       const safeImageUrl = safeUrl(imageUrl);
-      const thumbHtml = safeImageUrl
-        ? `<img class="menu-item-thumb" src="${escapeHTML(safeImageUrl)}" alt="${nameValue}" loading="lazy" onerror="this.style.display='none'" />`
+      const thumbSrc = safeImageUrl
+        ? typeof imgUrl === "function"
+          ? imgUrl(safeImageUrl, 96)
+          : safeImageUrl
+        : "";
+      const thumbHtml = thumbSrc
+        ? `<img class="menu-item-thumb" src="${escapeHTML(thumbSrc)}" alt="${nameValue}" width="44" height="44" loading="lazy" decoding="async" onerror="this.style.display='none'" />`
         : `<div class="menu-item-thumb menu-item-thumb--placeholder" aria-hidden="true">🍲</div>`;
 
       card.innerHTML = `
@@ -4499,28 +4569,43 @@
       const db = getSupabaseClient();
       if (!db || !menuManagerBranchId) return;
 
-      const { data, error } = await db
+      const branchIdNum = Number(menuManagerBranchId);
+      const branchItemsQuery = db
         .from("branch_menu_items")
         .select("menu_item_id, is_available, price_override")
-        .eq("branch_id", Number(menuManagerBranchId));
+        .eq("branch_id", branchIdNum);
 
-      if (error) throw error;
-      (Array.isArray(data) ? data : []).forEach(function (row) {
+      if (currentUserRole !== "admin") {
+        const { data, error } = await branchItemsQuery;
+        if (error) throw error;
+        (Array.isArray(data) ? data : []).forEach(function (row) {
+          branchMenuOverrides.set(String(row.menu_item_id), row);
+        });
+        return;
+      }
+
+      const [branchRes, attRes, grpRes, optsRes] = await Promise.all([
+        branchItemsQuery,
+        db
+          .from("menu_item_option_groups")
+          .select("menu_item_id, group_id"),
+        db
+          .from("option_groups")
+          .select("id, name, price_mode")
+          .eq("price_mode", "replace"),
+        db
+          .from("options")
+          .select("id, group_id, name, sort_order, is_active")
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true }),
+      ]);
+
+      if (branchRes.error) throw branchRes.error;
+      (Array.isArray(branchRes.data) ? branchRes.data : []).forEach(function (row) {
         branchMenuOverrides.set(String(row.menu_item_id), row);
       });
 
-      if (currentUserRole !== "admin") return;
-
       try {
-        const [attRes, grpRes] = await Promise.all([
-          db
-            .from("menu_item_option_groups")
-            .select("menu_item_id, group_id"),
-          db
-            .from("option_groups")
-            .select("id, name, price_mode")
-            .eq("price_mode", "replace"),
-        ]);
         if (attRes.error || grpRes.error) {
           console.error(
             "Could not load replace groups for branch editor:",
@@ -4538,25 +4623,20 @@
         );
         if (replaceAttachments.length === 0) return;
 
-        const groupIds = Array.from(
-          new Set(replaceAttachments.map((a) => a.group_id))
+        const replaceGroupIds = new Set(
+          replaceAttachments.map((a) => String(a.group_id))
         );
-        const { data: optsData, error: optsErr } = await db
-          .from("options")
-          .select("id, group_id, name, sort_order, is_active")
-          .in("group_id", groupIds)
-          .order("sort_order", { ascending: true })
-          .order("id", { ascending: true });
-        if (optsErr) {
-          console.error("Could not load size options for branch editor:", optsErr);
+        if (optsRes.error) {
+          console.error("Could not load size options for branch editor:", optsRes.error);
           return;
         }
 
         const activeOptsByGroup = new Map();
         const optIds = [];
-        (optsData || []).forEach((o) => {
+        (optsRes.data || []).forEach((o) => {
           if (o.is_active === false) return;
           const k = String(o.group_id);
+          if (!replaceGroupIds.has(k)) return;
           if (!activeOptsByGroup.has(k)) activeOptsByGroup.set(k, []);
           activeOptsByGroup.get(k).push(o);
           optIds.push(o.id);
@@ -4574,7 +4654,7 @@
             db
               .from("option_price_overrides")
               .select("option_id, menu_item_id, price")
-              .eq("branch_id", Number(menuManagerBranchId))
+              .eq("branch_id", branchIdNum)
               .in("option_id", optIds),
           ]);
           if (!itemOvRes.error && Array.isArray(itemOvRes.data)) {
