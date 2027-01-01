@@ -2243,6 +2243,39 @@ button {
   line-height: 1.4;
 }
 
+.dish-danger-zone {
+  margin-top: 22px;
+  padding: 14px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dish-danger-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dish-danger-zone-info h3 {
+  margin: 0 0 2px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.dish-danger-zone-info p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
 .opt-editor-reuse-toggle {
   margin-left: auto;
   background: none;

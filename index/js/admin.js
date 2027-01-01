@@ -2320,6 +2320,16 @@
     const editDishErrorEl = document.getElementById("edit-dish-error");
     const editDishSaveBtn = document.getElementById("edit-dish-save-btn");
     const editDishModalSub = document.getElementById("edit-dish-modal-sub");
+    const editDishDangerZone = document.getElementById("edit-dish-danger-zone");
+    const editDishDeleteBtn = document.getElementById("edit-dish-delete-btn");
+    const editDishDeleteErrorEl = document.getElementById("edit-dish-delete-error");
+    let isDeletingDish = false;
+
+    function setEditDishDeleteError(msg) {
+      if (!editDishDeleteErrorEl) return;
+      editDishDeleteErrorEl.textContent = msg || "";
+      editDishDeleteErrorEl.hidden = !msg;
+    }
 
     if (editDishImageInput) {
       editDishImageInput.addEventListener("input", function () {
@@ -2336,6 +2346,10 @@
     function openEditDishModal(item, options) {
       activeEditDishItem = item;
       setEditDishError("");
+      setEditDishDeleteError("");
+      if (editDishDangerZone) {
+        editDishDangerZone.hidden = currentUserRole !== "admin";
+      }
       if (editDishModalSub) {
         editDishModalSub.textContent =
           "#" + item.id + " · " + getMenuCategoryName(item.category_id);
@@ -4287,6 +4301,75 @@
             editDishSaveBtn.disabled = false;
             editDishSaveBtn.textContent = "Save Changes";
           }
+        }
+      });
+    }
+
+    if (editDishDeleteBtn) {
+      editDishDeleteBtn.addEventListener("click", async function () {
+        if (!activeEditDishItem || isDeletingDish) return;
+        if (currentUserRole !== "admin") return;
+
+        setEditDishDeleteError("");
+        const targetItem = activeEditDishItem;
+        const dishName = String(targetItem.name || "this dish").trim() || "this dish";
+
+        const confirmed = window.confirm(
+          `Delete ${dishName}? This can't be undone. To hide it temporarily, turn off Available instead.`
+        );
+        if (!confirmed) return;
+
+        const db = getSupabaseClient();
+        if (!db) {
+          setEditDishDeleteError("Database client is not available.");
+          return;
+        }
+
+        isDeletingDish = true;
+        editDishDeleteBtn.disabled = true;
+        editDishDeleteBtn.textContent = "Deleting…";
+        if (editDishSaveBtn) editDishSaveBtn.disabled = true;
+
+        try {
+          const { data, error } = await db
+            .from("menu_items")
+            .delete()
+            .eq("id", targetItem.id)
+            .select("id");
+
+          if (error) {
+            if (String(error.code) === "23503") {
+              setEditDishDeleteError(
+                "This dish is used in an option list, so it can't be deleted. Remove that option link or turn off Available."
+              );
+              return;
+            }
+            throw error;
+          }
+
+          if (!Array.isArray(data) || data.length === 0) {
+            setEditDishDeleteError(
+              "Could not delete this dish. It may have already been removed or you don't have permission."
+            );
+            return;
+          }
+
+          activeEditDishItem = null;
+          closeAdminModal("edit-dish-modal");
+          showToast("Dish deleted.", "success");
+          await loadMenuManager(true);
+          isOverviewLoaded = false;
+          loadAdminOverview();
+        } catch (err) {
+          console.error("Could not delete dish:", err);
+          setEditDishDeleteError(
+            err && err.message ? err.message : "Could not delete this dish. Please try again."
+          );
+        } finally {
+          isDeletingDish = false;
+          editDishDeleteBtn.disabled = false;
+          editDishDeleteBtn.textContent = "Delete dish";
+          if (editDishSaveBtn) editDishSaveBtn.disabled = false;
         }
       });
     }
